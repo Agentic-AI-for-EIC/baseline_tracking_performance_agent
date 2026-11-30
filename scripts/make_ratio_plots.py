@@ -21,9 +21,9 @@ Region rule sourcing (mirrors the driver's grouped-plot pairing):
 
 Set:
 - efficiency_ratio_bkg_over_clean_{within_acceptance,absolute}_{allEta,barrel,
-  backward_endcap,forward_endcap}_vs_p.png   (y in [0.5, 1.5])
+  backward_endcap,forward_endcap}_vs_p.png   (ratio-axis window 0.5-1.5)
 - resolution_ratio_bkg_over_clean_{allEta,barrel,backward_endcap,
-  forward_endcap,barrel_window_-1.00_+1.00}_vs_p.png   (y in [0.5, 5])
+  forward_endcap,barrel_window_-1.00_+1.00}_vs_p.png   (ratio-axis window 0.5-5)
 
 Usage: python3 scripts/make_ratio_plots.py [--plots-dir DIR] [--out-dir DIR]
 """
@@ -100,7 +100,7 @@ def _plot_ratio(family, clean_df, bkg_df, values, regions, plots_dir, out_dir):
                 count_cols=ccols, eta_region_filter=ef, eta_window=window,
                 ymin=ymin, ymax=ymax, cl_hint=CL[family],
                 title=f"{label}  background/clean vs p "
-                      f"[{rkey.replace('_', ' ')}]  (y in [{ymin},{ymax}])",
+                      f"[{rkey.replace('_', ' ')}]",
                 y_label=f"{label}  (bkg / clean)")
             print(f"[ratio] wrote {path}")
             n += 1
