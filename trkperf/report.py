@@ -499,6 +499,24 @@ def plot_bkg_over_clean_ratio(
 
 
 
+def _color_map_for(groups: list) -> dict:
+    """Species/group -> colour, from a CANONICAL order, not per-figure
+    appearance order. A dataset missing one species (e.g. e+ absent from the
+    bkg sample) used to shift every later species onto its neighbour's
+    colour, so the same particle was drawn in different colours in the clean
+    and bkg figures. Index by the fixed master list instead; names outside
+    all masters (renamed productions) append deterministically.
+    """
+    species_master = list(config.SPECIES)
+    group_master = ["e+/e-", "pi+/pi-", "K+/K-", "proton", "antiproton"]
+    master = (species_master if set(groups) <= set(species_master)
+              else group_master if set(groups) <= set(group_master)
+              else species_master)
+    extended = master + [g for g in sorted(groups) if g not in master]
+    cmap = plt.get_cmap("tab10" if len(extended) <= 10 else "tab20")
+    return {g: cmap(extended.index(g) % cmap.N) for g in groups}
+
+
 def _markers_for(values: list) -> dict:
     """Map each sorted `values` entry to a distinct marker style, cycling the
     built-in list if there are more values than styles."""
@@ -578,11 +596,7 @@ def plot_metric_vs_p(
     # marker column is also in play - without this, a marker-less plot
     # (e.g. the eta-slice survey) draws anonymous coloured curves.
     if group_color is None and group_col in plot_df.columns:
-        cmap = plt.get_cmap("tab10" if len(groups) <= 10 else "tab20")
-        color_map = {
-            g: cmap(i) if cmap.N > 1 else cmap(0)
-            for i, g in enumerate(groups)
-        }
+        color_map = _color_map_for(list(groups))
     else:
         color_map = None
 
