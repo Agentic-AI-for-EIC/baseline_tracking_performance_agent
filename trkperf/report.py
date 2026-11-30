@@ -507,8 +507,8 @@ def _color_map_for(groups: list) -> dict:
     and bkg figures. Index by the fixed master list instead; names outside
     all masters (renamed productions) append deterministically.
     """
-    species_master = list(config.SPECIES)
-    group_master = ["e+/e-", "pi+/pi-", "K+/K-", "proton", "antiproton"]
+    species_master = sorted(config.SPECIES)
+    group_master = sorted(set(SPECIES_GROUPS.values()))
     master = (species_master if set(groups) <= set(species_master)
               else group_master if set(groups) <= set(group_master)
               else species_master)
