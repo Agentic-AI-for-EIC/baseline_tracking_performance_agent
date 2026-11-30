@@ -23,7 +23,7 @@ Set:
 - efficiency_ratio_bkg_over_clean_{within_acceptance,absolute}_{allEta,barrel,
   backward_endcap,forward_endcap}_vs_p.png   (ratio-axis window 0.5-1.5)
 - resolution_ratio_bkg_over_clean_{allEta,barrel,backward_endcap,
-  forward_endcap,barrel_window_-1.00_+1.00}_vs_p.png   (ratio-axis window 0.5-5)
+  forward_endcap,barrel_window_-1.00_+1.00}_vs_p.png   (ratio-axis window 0.5-3)
 
 Usage: python3 scripts/make_ratio_plots.py [--plots-dir DIR] [--out-dir DIR]
 """
@@ -58,7 +58,7 @@ RES_VALUES = [
     ("", "sigma", "sigma_err", None, "momentum resolution sigma"),
 ]
 RES_REGIONS = dict(REGION_LABEL, allEta=None)
-YLIM = {"efficiency": (0.5, 1.5), "resolution": (0.5, 5.0)}
+YLIM = {"efficiency": (0.5, 1.5), "resolution": (0.5, 3.0)}
 CL = {"efficiency": "Wilson 95% CL", "resolution": "1σ"}
 
 
