@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -499,6 +500,40 @@ def plot_bkg_over_clean_ratio(
 
 
 
+#: ten bright, mutually distinct hues; the 16-bin eta grid cycles them, with
+#: the second cycle dashed (see _eta_linestyles) so no figure repeats a hue
+#: as a mere shade change.
+_BRIGHT10 = ["blue", "darkorange", "green", "red", "purple",
+             "brown", "magenta", "cyan", "lime", "goldenrod"]
+
+
+def _is_eta_label(g) -> bool:
+    return isinstance(g, str) and bool(
+        re.match(r"^\[(-?\d+\.\d+),(-?\d+\.\d+)\]$", g))
+
+
+def _eta_bin_index(label: str):
+    """Position of an eta-bin label in the GLOBAL 0.5-wide grid (ascending
+    eta), so a bin's style never depends on which bins a figure contains."""
+    if not _is_eta_label(label):
+        return None
+    lo = float(label[1:label.index(",")])
+    for i, (a, b) in enumerate(zip(config.ETA_BIN_EDGES[:-1],
+                                   config.ETA_BIN_EDGES[1:])):
+        if abs(a - lo) < 1e-9:
+            return i
+    return None
+
+
+def _eta_linestyles(groups: list) -> dict:
+    """Solid for grid slots 0-9, dashed for 10-15; empty dict for non-eta
+    group labels (everywhere else linestyles keep meaning nothing)."""
+    if groups and all(_is_eta_label(g) for g in groups):
+        return {g: ("-" if _eta_bin_index(g) is not None
+                    and _eta_bin_index(g) < 10 else "--") for g in groups}
+    return {}
+
+
 def _color_map_for(groups: list) -> dict:
     """Species/group -> colour, from a CANONICAL order, not per-figure
     appearance order. A dataset missing one species (e.g. e+ absent from the
@@ -506,7 +541,15 @@ def _color_map_for(groups: list) -> dict:
     colour, so the same particle was drawn in different colours in the clean
     and bkg figures. Index by the fixed master list instead; names outside
     all masters (renamed productions) append deterministically.
+
+    Eta-bin labels (the acceptance eta-slice survey) get the bright _BRIGHT10
+    palette keyed by the bin's position in the global eta grid - same bin,
+    same colour in EVERY figure, whatever species-group figure it appears in.
     """
+    if groups and all(_is_eta_label(g) for g in groups):
+        return {g: _BRIGHT10[_eta_bin_index(g) % len(_BRIGHT10)]
+                if _eta_bin_index(g) is not None else "0.4"
+                for g in groups}
     species_master = sorted(config.SPECIES)
     group_master = sorted(set(SPECIES_GROUPS.values()))
     master = (species_master if set(groups) <= set(species_master)
@@ -597,8 +640,10 @@ def plot_metric_vs_p(
     # (e.g. the eta-slice survey) draws anonymous coloured curves.
     if group_color is None and group_col in plot_df.columns:
         color_map = _color_map_for(list(groups))
+        ls_map = _eta_linestyles(list(groups))
     else:
         color_map = None
+        ls_map = {}
 
     if group_color is not None:
         color_map = None  # single-colour mode: no species colour legend
@@ -621,7 +666,8 @@ def plot_metric_vs_p(
                 marker=marker_map.get(m, "o"),
                 color=color,
                 fillstyle="none", mfc="none", mec=color,
-                linestyle="-", lw=0.8, alpha=0.8, capsize=2, markersize=4,
+                linestyle=ls_map.get(group, "-"), lw=0.8, alpha=0.8,
+                capsize=2, markersize=4,
             )
     if log_x:
         ax.set_xscale("log")
@@ -643,7 +689,8 @@ def plot_metric_vs_p(
 
     if color_map is not None and group_color is None:
         handles = [
-            plt.Line2D([0], [0], color=color_map[g], marker="o", linestyle="-",
+            plt.Line2D([0], [0], color=color_map[g], marker="o",
+                       linestyle=ls_map.get(g, "-"),
                        lw=1.2, ms=4, fillstyle="none", mfc="none")
             for g in groups
         ]
