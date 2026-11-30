@@ -11,7 +11,7 @@ What it does (the same physics as trkperf, with all packaging stripped):
   2. splits truth particles into 3 detector regions by truth eta,
    3. applies the acceptance rule to each region's own collection set:
       >= 4 INDIVIDUAL truth hits, >= 3 of them in silicon (the CKF seed)
-          barrel          (|eta| < 1.5) : 7 central collections (no TOF)
+          barrel          (|eta| < 1.5) : 7 central collections + TOFBarrel
           backward endcap (eta < -1.5)  : {VertexBarrel, SiBarrel,
                                            BackwardMPGD, TrackerEndcap, TOF}
           forward endcap  (eta > +1.5)  : {VertexBarrel, SiBarrel,
@@ -22,8 +22,9 @@ What it does (the same physics as trkperf, with all packaging stripped):
    4. matches truth <-> reco at STRICT-majority association weight > 0.5
       (best match wins), and requires the RECONSTRUCTED track to carry the
       same 4/3 hit floor as truth acceptance - >= 4 hits of the track's own
-      region's tracking collections (TOF endcap hits count in the endcaps,
-      not in the barrel), >= 3 of them silicon in that region (walks
+      region's tracking collections (TOF hits count in their own region:
+      endcap TOF in the endcaps, barrel TOF in the barrel), >= 3 of them
+      silicon in that region (walks
       CentralCKFTracks.measurements -> tracker measurements -> *_RecHits via
       the podio registry, mirroring trkperf.reco.read_reco_track_hit_counts),
    5. draws one plot per region: acceptance & efficiency vs p (the
@@ -111,7 +112,8 @@ REGIONS = {
         lambda eta: np.abs(eta_bin_centre(eta)) < BARREL_ETA_MAX,
         ["SiBarrelHits", "VertexBarrelHits", "TrackerEndcapHits",
          "MPGDBarrelHits", "OuterMPGDBarrelHits",
-         "BackwardMPGDEndcapHits", "ForwardMPGDEndcapHits"],
+         "BackwardMPGDEndcapHits", "ForwardMPGDEndcapHits",
+         "TOFBarrelHits"],
     ),
     "backward endcap": (
         lambda eta: eta_bin_centre(eta) < -BARREL_ETA_MAX,
@@ -135,13 +137,16 @@ WANT_PDG = {11: "e-", -11: "e+", 211: "pi+", -211: "pi-",
 # podio registry). A track counts toward the 4/3 reco cut only via its OWN
 # region's sets: the endcap regions include the TOF endcap hits AND the
 # barrel silicon a transition track really crosses (vertex barrel reaches
-# |eta|~2.9; option B, mirroring TRACKING_REGIONS); the barrel has no TOF.
+# |eta|~2.9; option B, mirroring TRACKING_REGIONS); the barrel counts
+# TOFBarrel cluster hits toward its total (2026-11: TOF counts in its own
+# region on both sides).
 # ---------------------------------------------------------------------------
 RECO_TRACKING = {
     "barrel": {"SiBarrelTrackerRecHits", "SiBarrelVertexRecHits",
                "SiEndcapTrackerRecHits", "MPGDBarrelRecHits",
                "OuterMPGDBarrelRecHits", "BackwardMPGDEndcapRecHits",
-               "ForwardMPGDEndcapRecHits"},
+               "ForwardMPGDEndcapRecHits",
+               "TOFBarrelClusterHits", "TOFBarrelRecHits"},
     "backward endcap": {"SiBarrelTrackerRecHits", "SiBarrelVertexRecHits",
                         "BackwardMPGDEndcapRecHits", "SiEndcapTrackerRecHits",
                         "TOFEndcapClusterHits", "TOFEndcapRecHits"},
@@ -421,7 +426,8 @@ def main(path, outdir, n_dump=2, reco_cut=True):
                 "OuterMPGDBarrelHits": "OutMPGD",
                 "BackwardMPGDEndcapHits": "BkMPGD",
                 "ForwardMPGDEndcapHits": "FwMPGD",
-                "TOFEndcapHits": "TOFEnd"}.get(coll, coll)
+                "TOFEndcapHits": "TOFEnd",
+                "TOFBarrelHits": "TOFBrl"}.get(coll, coll)
 
     for ev in range(min(n_dump, n_ev)):
         print(f"----- event {ev} -----")

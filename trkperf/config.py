@@ -110,8 +110,8 @@ SILICON_TRACKING_TRUTH_HIT_COLLECTIONS: tuple[str, ...] = (
 # rule, the classification is REGION-SCOPED: each region counts exactly its
 # TRACKING_REGIONS collections' reco counterparts, and silicon is the region's
 # silicon subset (endcap regions count TOFEndcap + the barrel silicon a
-# transition track really crosses; central counts the 7 tracking collections
-# without TOF). The endcap membership is derived from TRACKING_REGIONS, so it
+# transition track really crosses; central counts its 7 tracker collections
+# plus TOFBarrel). The endcap membership is derived from TRACKING_REGIONS, so it
 # changes automatically with the truth sets.
 # The 26.07.1 reco collection names below were verified live via the podio
 # registry (hit sources seen by CentralCKFTracks measurements).
@@ -138,8 +138,9 @@ RECO_HIT_COLLECTION_MAP: dict[str, dict] = {
                               "tokens": ("forward", "mpgd")},
     "TOFEndcapHits":      {"exact": ("TOFEndcapClusterHits", "TOFEndcapRecHits"),
                            "tokens": ("tof", "endcap")},
-    # TOFBarrelHits is in no truth region set, so central never counts
-    # TOFBarrel* on the reco side either (the map covers only tracked systems).
+    "TOFBarrelHits":      {"exact": ("TOFBarrelClusterHits",
+                                     "TOFBarrelRecHits"),
+                           "tokens": ("tof", "barrel")},
 }
 
 #: Reconstructed silicon hit collections (26.07.1, verified live). Kept for
@@ -215,6 +216,11 @@ def is_silicon_reco_hit(collection_name: str) -> bool:
     return False
 
 
+#: The central region's truth-hit set: the 7 tracker systems PLUS the barrel
+#: TOF (2026-11 decision: TOF hits count toward the >=4 total in their own
+#: region - TOFBarrelHits here, TOFEndcapHits in the endcap sets; never
+#: toward the >=3-silicon floor). Measured impact is ~0.04 % of barrel
+#: particles pivotal, all with ~1 % match rates.
 CENTRAL_TRACKING_TRUTH_HIT_COLLECTIONS: tuple[str, ...] = (
     "SiBarrelHits",
     "VertexBarrelHits",
@@ -223,6 +229,7 @@ CENTRAL_TRACKING_TRUTH_HIT_COLLECTIONS: tuple[str, ...] = (
     "OuterMPGDBarrelHits",
     "BackwardMPGDEndcapHits",
     "ForwardMPGDEndcapHits",
+    "TOFBarrelHits",
 )
 
 # ---------------------------------------------------------------------------

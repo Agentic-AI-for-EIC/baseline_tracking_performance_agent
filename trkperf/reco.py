@@ -317,14 +317,29 @@ def _maps_to_region_token(name: str, region: str) -> bool:
     return False
 
 
+def _region_set_fingerprint(region: str) -> str:
+    """Hash of the collection sets a cache entry depends on. Including it
+    means a config change to ANY of a key's sets (e.g. central gaining
+    TOFBarrel) invalidates precisely the affected entries, while untouched
+    regions keep replaying from cache."""
+    if region == "auto":
+        parts = [sorted(config.reco_hit_collections(r))
+                 for r in ("central", "backward", "forward")]
+    else:
+        parts = [sorted(config.reco_hit_collections(region))]
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
+
+
 def _reco_hit_cache_path(cache_dir: str, path: str, region: str) -> str:
     # raw path as key material, like io._cache_key: os.path.abspath() would
     # prepend the CWD and collapse the // of root:// URLs, silently binding
     # every cache hit to the caller's working directory.
-    # ".v2": region sets follow option B (endcap regions include barrel
-    # silicon); the version bump prevents pre-B caches from being reused.
+    # ".v3": keys hash the region-set contents (previously a renamed or
+    # redefined set could silently replay stale counts, cf. the .v2 option-B
+    # bump which relied on manual invalidation).
     key = hashlib.sha256(
-        f"reco_track_hits.v2\x00{region}\x00{path}".encode()).hexdigest()
+        f"reco_track_hits.v3\x00{region}\x00{_region_set_fingerprint(region)}"
+        f"\x00{path}".encode()).hexdigest()
     return os.path.join(cache_dir, key + ".pkl")
 
 

@@ -33,10 +33,12 @@ hits, of which >= 3 in the silicon tracker (`SiBarrelHits`, `VertexBarrelHits`,
 `TrackerEndcapHits`), counted over the region's central-tracking truth-hit
 collection set (`SiBarrelHits`, `VertexBarrelHits`, `TrackerEndcapHits`,
 `MPGDBarrelHits`, `OuterMPGDBarrelHits`, `BackwardMPGDEndcapHits`,
-`ForwardMPGDEndcapHits`). The >= 3 silicon floor is the CKF seed requirement;
-hit counts come from the per-collection truth-hit entries, so no decoded cellID
-layer number is needed. Region sets (config.TRACKING_REGIONS): central = the 7
-above (no TOF); backward/forward = {VertexBarrelHits, SiBarrelHits,
+`ForwardMPGDEndcapHits`, plus the region's TOF). The >= 3 silicon floor is the
+CKF seed requirement; hit counts come from the per-collection truth-hit
+entries, so no decoded cellID layer number is needed. Region sets
+(config.TRACKING_REGIONS): central = the 7 above + TOFBarrelHits (TOF counts
+in its own region, never toward silicon); backward/forward = {VertexBarrelHits,
+SiBarrelHits,
 (Back|Fwd)MPGDEndcapHits, TrackerEndcapHits, TOFEndcapHits} — the endcaps
 credit the barrel silicon transition tracks really cross (option B) and the
 TOF endcap hits; above |eta|~2.9 the barrel collections contribute 0.

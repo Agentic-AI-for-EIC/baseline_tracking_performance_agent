@@ -1262,17 +1262,20 @@ class TestRecoHitCut(unittest.TestCase):
 
 
 class TestRecoHitRegionScoping(unittest.TestCase):
-    """The reco-side hit classification mirrors the truth region sets:
-    TOF endcap hits count in the endcaps (not central); the endcap sets
-    also credit barrel silicon (option B - the vertex barrel reaches
-    |eta|~2.9, so transition tracks really cross it); central excludes TOF."""
+    """The reco-side hit classification mirrors the truth region sets: TOF
+    counts in its OWN region (barrel TOF in central, endcap TOF in the
+    endcaps); the endcap sets also credit barrel silicon (option B - the
+    vertex barrel reaches |eta|~2.9, so transition tracks really cross it)."""
 
     def test_region_sets_mirror_truth(self):
         tr_c, si_c = config.reco_hit_collections("central")
         tr_f, si_f = config.reco_hit_collections("forward")
         tr_b, si_b = config.reco_hit_collections("backward")
-        # central: all 7 tracking systems, no TOF, 3 silicon systems
+        # central: 7 tracking systems + barrel TOF, never endcap TOF,
+        # 3 silicon systems
+        self.assertIn("TOFBarrelClusterHits", tr_c)
         self.assertNotIn("TOFEndcapClusterHits", tr_c)
+        self.assertNotIn("TOFBarrelClusterHits", si_c)   # TOF is never Si
         self.assertEqual(si_c, set(config.SILICON_RECO_HIT_COLLECTIONS))
         # forward: endcap MPGD + endcap Si + TOF endcap + barrel silicon
         self.assertIn("TOFEndcapClusterHits", tr_f)
