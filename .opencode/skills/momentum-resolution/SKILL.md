@@ -40,7 +40,8 @@ re-fit in a ROOT session reproduces the numbers. Reported errors are the
 core estimates sigma_err = sigma/sqrt(2*n_core), mu_err = sigma/sqrt(n_core)
 (= ROOT's covariance under the likelihood fit; the old default Pearson chi2
 inflated errors 50-200% in 50-130-entry bins and biased sigma up there)
-chi2/ndf is a Pearson goodness-of-fit recomputed at the ML minimum. A failed
+chi2/ndf is the binned Poisson (Baker-Cousins) deviance G^2 at the ML
+minimum (asymptotically chi2). A failed
 pass-2 core refit makes the bin non-converged - pass 1's tail-contaminated
 width is never reported as a core resolution. Error bars on plots are 1
 sigma (fraction metrics use Wilson 95% CL; y-axes say which).

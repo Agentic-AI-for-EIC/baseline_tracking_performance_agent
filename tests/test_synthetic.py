@@ -1290,6 +1290,21 @@ class TestRecoHitRegionScoping(unittest.TestCase):
         self.assertNotIn("ForwardMPGDEndcapRecHits", tr_b)
         self.assertEqual(si_b, set(config.SILICON_RECO_HIT_COLLECTIONS))
 
+    def test_fingerprint_deterministic_across_processes(self):
+        # repr(set) order varies with PYTHONHASHSEED; hashing it made every
+        # fresh process miss the .v3 reco-hit cache (audit 2026-12-01).
+        import subprocess, sys
+        code = ("import sys; sys.path.insert(0, {repo!r});"
+                "from trkperf.reco import _region_set_fingerprint;"
+                "print(_region_set_fingerprint('central'),"
+                "      _region_set_fingerprint('auto'))").format(
+                    repo=str(__import__("pathlib").Path(__file__).resolve().parents[1]))
+        outs = {subprocess.run([sys.executable, "-c", code],
+                               capture_output=True, text=True,
+                               check=True).stdout for _ in range(3)}
+        self.assertEqual(len(outs), 1,
+                         f"fingerprint varies across processes: {outs}")
+
     def test_silicon_predicate(self):
         self.assertTrue(config.is_silicon_reco_hit("SiEndcapTrackerRecHits"))
         self.assertTrue(config.is_silicon_reco_hit("SiBarrelVertexRecHits"))

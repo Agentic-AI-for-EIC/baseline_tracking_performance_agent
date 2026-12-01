@@ -33,8 +33,8 @@ def compute_fake_rate(
     config.RECO_MIN_SILICON_HITS=3, the same floor truth acceptance applies;
     pass 0/0 to disable): when set, a reconstructed track is only counted
     (fake or real) if it itself carries at least that many tracking hits of
-    the region's collection set (silicon + gaseous, TOF endcap hits counted
-    in the endcaps - matching the truth rule) and at least that many silicon
+    the region's collection set (silicon + gaseous, TOF counted in its own
+    region - matching the truth rule) and at least that many silicon
     hits, per ``reco.read_reco_track_hit_counts``. Note CentralCKF already
     requires a >=3-silicon seed, so 3/4 removes ~1% of tracks; a *stricter*
     cut is where it starts to bite.

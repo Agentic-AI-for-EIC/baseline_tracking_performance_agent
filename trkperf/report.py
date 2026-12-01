@@ -520,7 +520,8 @@ def _eta_bin_index(label: str):
     lo = float(label[1:label.index(",")])
     for i, (a, b) in enumerate(zip(config.ETA_BIN_EDGES[:-1],
                                    config.ETA_BIN_EDGES[1:])):
-        if abs(a - lo) < 1e-9:
+        if abs(a - lo) < 5e-3:   # labels carry 2 decimals; tolerate
+            # non-dyadic edge grids instead of falling back to grey
             return i
     return None
 

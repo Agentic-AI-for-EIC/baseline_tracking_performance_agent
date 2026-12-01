@@ -152,7 +152,8 @@ def _hit_counts_one_file(path: str, region: str = "central") -> pd.DataFrame:
     only if its source collection belongs to the region's tracking set (the
     endcap regions count TOF endcap hits AND the barrel silicon a transition
     track really crosses - option B, mirroring TRACKING_REGIONS; central has
-    no TOF). region="auto" judges EACH track by its own eta's region rule -
+    its own TOF too, 2026-11-30). region="auto" judges EACH track by its own
+    eta's region rule -
     the fake-rate/efficiency/resolution analogue of the truth rule, which also
     applies the rule of the particle's own region. Hit collections matching no
     known truth system are reported once per run and not counted.
@@ -321,12 +322,12 @@ def _region_set_fingerprint(region: str) -> str:
     """Hash of the collection sets a cache entry depends on. Including it
     means a config change to ANY of a key's sets (e.g. central gaining
     TOFBarrel) invalidates precisely the affected entries, while untouched
-    regions keep replaying from cache."""
-    if region == "auto":
-        parts = [sorted(config.reco_hit_collections(r))
-                 for r in ("central", "backward", "forward")]
-    else:
-        parts = [sorted(config.reco_hit_collections(region))]
+    regions keep replaying from cache. The sets are sorted into lists before
+    hashing: repr(set) iterates in hash order, which PYTHONHASHSEED varies
+    per process - unordered hashing made every new run miss every entry."""
+    regs = ("central", "backward", "forward") if region == "auto" else (region,)
+    parts = [(sorted(trk), sorted(si))
+             for trk, si in (config.reco_hit_collections(r) for r in regs)]
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 

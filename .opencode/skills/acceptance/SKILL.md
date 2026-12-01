@@ -5,7 +5,7 @@ description: >-
   generated truth particles that could in principle be reconstructed, defined
   as >= 4 individual truth hits (ACCEPTANCE_MIN_HITS), of which >= 3 fall in
   the silicon tracker (ACCEPTANCE_MIN_SILICON_HITS) — the CKF seed requirement
-  — over the region's 7 central-tracking truth-hit collections — binned in truth p (log) and truth eta (0.5
+  — over the region's truth-hit collections (7 tracker systems plus the region's TOF) — binned in truth p (log) and truth eta (0.5
   bins) per species, then compared between the clean (Type 1) and +background
   (Type 2, bkg26071) datasets. The single metric that needs no truth<->reco
   matching, so it doubles as a cross-check for campaign/geometry drift. Use

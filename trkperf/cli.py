@@ -193,8 +193,8 @@ def _add_reco_cut_args(sub: argparse.ArgumentParser) -> None:
         default=config.RECO_MIN_HITS,
         help="Reco-side quality cut for fake-rate, resolution and efficiency: "
         "keep only reconstructed tracks with at least this many tracking hits "
-        "of their OWN region's collection set (silicon + gaseous; TOF endcap "
-        "hits counted in the endcaps - the same rule truth acceptance applies, "
+        "of their OWN region's collection set (silicon + gaseous; TOF counts "
+        "in its own region - the same rule truth acceptance applies, "
         "hence the 4 default). 0 = off. CentralCKF needs a >=3-silicon seed, "
         "so 4 removes ~1-2%% of tracks; larger values cut harder.",
     )

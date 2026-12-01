@@ -233,7 +233,8 @@ any PID number.
   50-60 empty bins (inflating par errors 2-5x and biasing sigma).
   sigma_err = sigma/sqrt(2 n_core), mu_err = sigma/sqrt(n_core) — now equal
   to ROOT's own covariance under "L"; chi2/ndf is a Pearson goodness-of-fit
-  recomputed at the ML minimum (res.Chi2() under "L" is -2 ln L).
+  recomputed at the ML minimum as the binned Poisson (Baker-Cousins)
+  deviance G^2 ~ chi2_{nbins-npar} (res.Chi2() under "L" is -2 ln L).
 - Efficiency: report both within-acceptance (matched / in-acceptance truth)
   and absolute (matched / all generated truth); a match additionally
   requires the reco track to pass the 4/3 cut above; Wilson score-interval

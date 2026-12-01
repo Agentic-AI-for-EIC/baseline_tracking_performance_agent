@@ -135,7 +135,7 @@ def gaussian(x: np.ndarray, amplitude: float, mu: float, sigma: float) -> np.nda
 class GaussianFitResult:
     """Result of :func:`fit_gaussian_core`, including the diagnostics needed
     to judge whether the fit should be trusted (AGENTS.md Definition of
-    done: chi2/ndf of order 1)."""
+    done: chi2/ndf of order 1 - chi2 here is the Poisson deviance G^2)."""
 
     n_entries: int
     mu: float
@@ -181,7 +181,8 @@ def fit_gaussian_core(
     analytic Gaussian-core bound; we still report sigma_err =
     sigma / sqrt(2 * n_core) and mu_err = sigma / sqrt(n_core), with n_core
     the entries inside the final fit range. chi2/ndf is computed explicitly
-    as a model-variance Pearson statistic (res.Chi2() under "L" is -2 ln L).
+    as the binned Poisson (Baker-Cousins) deviance G^2, asymptotically
+    chi2 with nbins-npar dof (res.Chi2() under "L" is -2 ln L, not usable).
 
     The Gaussian's sigma is constrained (via TF1::SetParLimits) to
     [0, max_sigma]. Since resolution is defined on
@@ -273,24 +274,31 @@ def fit_gaussian_core(
         ndf = int(res.Ndf())
         if ndf <= 0:
             # A fit with zero (or negative) degrees of freedom has no
-            # chi2/ndf and no meaningful covariance - degenerate, not
+            # goodness-of-fit and no meaningful covariance - degenerate, not
             # converged.
             return None
         # If the fit pinned sigma against the physical maximum, the data is
-        # not describable by a physical resolution -> treat as failed.
+        # not describable by any physical resolution -> treat as failed.
         if popt[2] >= max_sigma * 0.999:
             return None
-        # Goodness-of-fit: res.Chi2() under "L" is -2 ln L, not a Pearson
-        # chi2 - compute the classic statistic explicitly at the ML minimum
-        # (model-expected variances, Neyman-modified style) so the reported
-        # chi2/ndf keeps its "order 1 = good fit" meaning.
-        chi2 = 0.0
+        # Goodness-of-fit: res.Chi2() under "L" is -2 ln L, not a chi2-type
+        # statistic - use the binned Poisson (Baker-Cousins) likelihood-ratio
+        # deviance G^2 = 2*sum[ m - c + c*ln(c/m) ], the natural companion of
+        # the likelihood fit (asymptotically chi2_{nbins-npar}; the c*ln term
+        # is dropped for empty bins). Unlike a Pearson sum divided by a
+        # floored model value, a stray count in a far tail bin adds O(ln),
+        # not O(1/m) - it cannot blow up the far_and_bad_chi2 guard below.
         nb = h.GetNbinsX()
+        if nb - 3 <= 0:
+            return None
+        gof = 0.0
         for i in range(1, nb + 1):
             c_i = h.GetBinContent(i)
-            m_i = max(f.Eval(h.GetBinCenter(i)), 1e-12)
-            chi2 += (c_i - m_i) ** 2 / m_i
-        return popt, perr, float(chi2), nb - 3
+            m_i = max(f.Eval(h.GetBinCenter(i)), 1e-300)
+            gof += m_i - c_i
+            if c_i > 0:
+                gof += c_i * np.log(c_i / m_i)
+        return popt, perr, float(2.0 * gof), nb - 3
 
     # Pass-1 range: robust core window from the data itself (median +/- 5 x
     # 1.4826 x MAD, >= one hist_range bin wide), clipped to the configured
