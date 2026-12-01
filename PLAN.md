@@ -657,8 +657,9 @@ re-produced for the affected tables/figures by the Phase E targeted sweep
 2026-12-01 root-cause follow-up (post-likelihood resolution review):
 (a) the bkg_over_clean_ratio sigma path pooled each side over its OWN
 converged cells - composition bias (Simpson) faked 0.62-0.88 ratio dips;
-now cells are intersected at (species, p, eta) BEFORE pooling, with the
-outer grid preserved as explicit insufficient rows (commit c257a9ca).
+now shared cells are gated by ZERO WEIGHTS inside pooled() (audit-tightened:
+rows never dropped, every (species_group, p_bin) stays as an explicit row,
+insufficient_stats=True when a side contributes nothing; commit c257a9ca).
 (b) MC showed sigma/sqrt(2 n_core) is ~1.04-1.12x optimistic on pure
 Gaussians but 1.2-1.45x on tail-bearing bins (t3x10%: scatter 1.45 AND
 protocol bias +10% - the +/-3sigma(1) core definition itself absorbs tails;
@@ -668,3 +669,8 @@ ratio error propagates members' sigma_err (N-weighted) so the inflation
 reaches the ratio figures. 2A (kurtosis sandwich) was tested and REJECTED:
 the window trims tails before the moment can see them (g2w~0.1 for a
 scatter-1.45 case).
+(c) Phase H re-produces the resolution tables under the bootstrap errors:
+sigma/mu bit-identical to Phase G, sigma_err median inflated x1.35-1.38,
+ratio pull |z|<2 in all 24 plottable cells (was up to 3.9). Each side
+pools with its OWN n_matched weights over the shared cells - documented
+estimator choice, ~1-4 % vs common-N weighting on a few endcap points.
