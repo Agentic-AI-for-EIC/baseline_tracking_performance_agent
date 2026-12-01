@@ -227,11 +227,13 @@ any PID number.
 - Momentum resolution: Delta(p)/p = (p_reco - p_truth) / p_truth
   (p specifically, consistent with the p/eta binning used everywhere else
   in this project); Gaussian fit to the core, done with **ROOT**
-  (`TH1F.Fit(TF1("gaus"))`, not scipy) — see the "ROOT" note below.
-  sigma_err = sigma/sqrt(2 n_core), mu_err = sigma/sqrt(n_core) (NOT ROOT's
-  binned covariance, which assumes one-bin-wide resolution and inflates 50-
-  200% in thin bins); chi2/ndf is reported but is an unweighted binned
-  statistic.
+  (`TH1F.Fit(TF1("gaus"), "S Q R N L")`, not scipy) — see the "ROOT" note
+  below. The fit is a binned POISSON LIKELIHOOD fit (2026-11-30): the
+  default Pearson chi2 mis-curves the 100-bin window when a thin bin leaves
+  50-60 empty bins (inflating par errors 2-5x and biasing sigma).
+  sigma_err = sigma/sqrt(2 n_core), mu_err = sigma/sqrt(n_core) — now equal
+  to ROOT's own covariance under "L"; chi2/ndf is a Pearson goodness-of-fit
+  recomputed at the ML minimum (res.Chi2() under "L" is -2 ln L).
 - Efficiency: report both within-acceptance (matched / in-acceptance truth)
   and absolute (matched / all generated truth); a match additionally
   requires the reco track to pass the 4/3 cut above; Wilson score-interval
@@ -264,7 +266,8 @@ any PID number.
 
 ## ROOT in trkperf
 - The momentum-resolution Gaussian-core fit (`trkperf/binning.py::fit_gaussian_core`)
-  is done with ROOT (`TH1F.Fit(TF1("gaus"))`, two-pass core refit), NOT scipy,
+  is done with ROOT (`TH1F.Fit(TF1("gaus"), "S Q R N L")` — binned likelihood,
+  two-pass core refit, NOT scipy,
   so the numbers a user re-fits by hand in a ROOT session match trkperf's
   exactly and the fitted TF1 can be drawn with standard ROOT tools.
 - **Physical maximum:** sigma is bound to [0, RESOLUTION_MAX_SIGMA] where

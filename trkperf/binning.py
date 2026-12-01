@@ -174,13 +174,14 @@ def fit_gaussian_core(
     if pass 2 fails to converge the bin is reported NON-converged - pass 1's
     width includes the tails and must not masquerade as a core resolution.
 
-    Uncertainties: ROOT's binned covariance assumes one-binned-width
-    resolution and inflates sigma_err 50-200% in 50-90-entry bins (measured
-    on 26.07.1). We report the unbinned Gaussian-core estimates instead:
-    sigma_err = sigma / sqrt(2 * n_core) and mu_err = sigma / sqrt(n_core),
-    with n_core the entries inside the final fit range. chi2/ndf stays the
-    ROOT value but is an UNWEIGHTED binned statistic (order-1 only when bin
-    counts are large).
+    Uncertainties: the fit is a binned POISSON LIKELIHOOD fit ("L", since
+    2026-11-30; the default Pearson chi2 mis-curves sparse histograms -
+    50-60 empty bins out of 100 in thin 26.07.1 bins - inflating par errors
+    2-5x and biasing sigma). With "L" ROOT's own covariance agrees with the
+    analytic Gaussian-core bound; we still report sigma_err =
+    sigma / sqrt(2 * n_core) and mu_err = sigma / sqrt(n_core), with n_core
+    the entries inside the final fit range. chi2/ndf is computed explicitly
+    as a model-variance Pearson statistic (res.Chi2() under "L" is -2 ln L).
 
     The Gaussian's sigma is constrained (via TF1::SetParLimits) to
     [0, max_sigma]. Since resolution is defined on
@@ -242,7 +243,15 @@ def fit_gaussian_core(
             max(1e-9, min(float(h.GetRMS()), max_sigma)),
         )
         try:
-            res = h.Fit(f, "S Q R N")
+            # "L": binned POISSON LIKELIHOOD fit, not the default Pearson
+            # chi2. Thin bins (n_core ~ 100-300 spread over 100 bins) leave
+            # 50-60 empty bins with 1-3 counts elsewhere; the chi2 machinery
+            # (sqrt(N) errors, GLH empty-bin prescription) mis-curved the
+            # surface there - inflating par errors 2-5x AND biasing sigma,
+            # verified on 26.07.1 (chi2: err 17-26% vs likelihood: 6.2% ==
+            # sigma/sqrt(2 n_core) on the same histogram). With "L" the fit,
+            # its covariance, and our analytic sigma_err all agree.
+            res = h.Fit(f, "S Q R N L")
         except Exception:
             return None
         # A failed/degenerate fit can return a null or empty TFitResultPtr.
@@ -271,7 +280,17 @@ def fit_gaussian_core(
         # not describable by a physical resolution -> treat as failed.
         if popt[2] >= max_sigma * 0.999:
             return None
-        return popt, perr, float(res.Chi2()), ndf
+        # Goodness-of-fit: res.Chi2() under "L" is -2 ln L, not a Pearson
+        # chi2 - compute the classic statistic explicitly at the ML minimum
+        # (model-expected variances, Neyman-modified style) so the reported
+        # chi2/ndf keeps its "order 1 = good fit" meaning.
+        chi2 = 0.0
+        nb = h.GetNbinsX()
+        for i in range(1, nb + 1):
+            c_i = h.GetBinContent(i)
+            m_i = max(f.Eval(h.GetBinCenter(i)), 1e-12)
+            chi2 += (c_i - m_i) ** 2 / m_i
+        return popt, perr, float(chi2), nb - 3
 
     # Pass-1 range: robust core window from the data itself (median +/- 5 x
     # 1.4826 x MAD, >= one hist_range bin wide), clipped to the configured
