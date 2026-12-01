@@ -353,8 +353,9 @@ def read_reco_track_hit_counts(file_paths: list[str], *, max_failures: int = 0,
     Returns a DataFrame with columns file_id, event, idx (position within
     ``CentralCKFTracks``, the value ``_CentralCKFTrackAssociations_rec.index``
     references), ``n_reco_hits`` (tracking hits of the region's collection set
-    on the track - silicon + gaseous, TOF endcap included in the endcap
-    regions, matching the truth rule) and ``n_reco_si_hits`` (its silicon
+    on the track - silicon + gaseous, TOF counted in its OWN region:
+    TOFEndcap* in the endcaps, TOFBarrel* in central; matching the truth
+    rule) and ``n_reco_si_hits`` (its silicon
     subset). Used by the reco-side ``--min-reco-hits`` / ``--min-reco-si-hits``
     quality cut (default on, see config.RECO_MIN_*); like
     :func:`read_reco_tracks` the file read is retried once and persistent

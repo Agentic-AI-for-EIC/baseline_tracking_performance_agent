@@ -426,20 +426,27 @@ def bkg_over_clean_ratio(
         return ok
 
     wc, wb = prepared(clean_df), prepared(bkg_df)
+    jkeys: list = []
+    vk: set = set()
     if count_cols is None:
         # POOL ONLY OVER CELLS VALID ON BOTH SIDES. Each side's converged
         # sigma set differs (thin bkg cells drop out); pooling each side
         # over its OWN cell set makes clean average far-|eta| wide-sigma
         # cells that bkg cannot contribute - a Simpson composition bias
         # that faked 0.6-0.9 "improvement" dips in the ratio figures.
-        # Intersect at (species, p_bin, eta_bin) granularity, THEN pool.
+        # Gating happens via ZERO WEIGHTS inside pooled() (not by dropping
+        # rows), so every (species_group, p_bin) cell keeps an explicit
+        # output row - n=0, v=NaN, insufficient_stats=True - never a
+        # silent gap (AGENTS.md definition of done). Each side still pools
+        # with its OWN n_matched weights over the shared cells (standard
+        # per-sample N-weighting); weighting both sides by the clean N
+        # instead shifts a few endcap points by ~1-4 % - a documented
+        # estimator choice, not a bug.
         jkeys = [k for k in ("species", "p_bin_center", "eta_bin_center")
                  if k in wc.columns and k in wb.columns]
-        vk = set(map(tuple, wc.loc[sigma_valid(wc), jkeys].to_numpy()))
-        vk &= set(map(tuple, wb.loc[sigma_valid(wb), jkeys].to_numpy()))
         if jkeys:
-            wc = wc[[tuple(x) in vk for x in wc[jkeys].to_numpy()]]
-            wb = wb[[tuple(x) in vk for x in wb[jkeys].to_numpy()]]
+            vk = (set(map(tuple, wc.loc[sigma_valid(wc), jkeys].to_numpy()))
+                  & set(map(tuple, wb.loc[sigma_valid(wb), jkeys].to_numpy())))
 
     def pooled(w):
         if w.empty:
@@ -458,12 +465,13 @@ def bkg_over_clean_ratio(
         else:
             # width/σ metric (resolution): N-weighted mean over the region's
             # eta bins (NOT inverse-variance - sigma_err is itself
-            # sigma/sqrt(2N), see aggregate_eta_species). Non-converged /
-            # NaN cells were already removed by the both-sides intersection
-            # above (count metrics keep their full identical grids).
-            ok = np.isfinite(w[value_col])
-            if "fit_converged" in w.columns:
-                ok = ok & (w["fit_converged"] == True)  # noqa: E712
+            # sigma/sqrt(2N), see aggregate_eta_species). Cells invalid on
+            # either side get weight 0 HERE (row stays, group stays);
+            # count metrics keep their full identical grids.
+            ok = sigma_valid(w)
+            if jkeys:
+                ok = ok & np.array([tuple(x) in vk
+                                    for x in w[jkeys].to_numpy()], dtype=bool)
             ncol = "n_matched" if "n_matched" in w.columns else None
             if ncol:
                 ok = ok & (w[ncol].to_numpy(dtype=float) > 0)
@@ -478,20 +486,38 @@ def bkg_over_clean_ratio(
             # all non-converged must stay insufficient_stats, not pass a floor
             # counted from the rows excluded above.
             g["n"] = g["_w"]
+            if err_col and err_col in w.columns:
+                # Propagate the MEMBERS' per-bin sigma_err (which carry the
+                # bootstrap tail inflation) through the N-weighted mean:
+                #   e_pool = sqrt(sum (N_i e_i)^2) / sum N_i
+                # v/sqrt(2N) would silently discard that inflation.
+                e_i = np.nan_to_num(w[err_col].to_numpy(dtype=float),
+                                    nan=0.0, posinf=0.0)
+                w = w.assign(_we2=np.where(
+                    ok, (w["_w"].to_numpy(dtype=float) * e_i) ** 2, 0.0))
+                ge = w.groupby(keys, observed=True)["_we2"].sum().reset_index()
+                g = g.merge(ge, on=keys, how="left")
             with np.errstate(divide="ignore", invalid="ignore"):
                 g["v"] = g["_wv"] / g["_w"]
-                g["e"] = g["v"] / np.sqrt(2.0 * g["_w"])
+                if "_we2" in g.columns:
+                    g["e"] = np.sqrt(g["_we2"]) / g["_w"]
+                else:
+                    g["e"] = g["v"] / np.sqrt(2.0 * g["_w"])
             g.loc[g["_w"] <= 0, ["v", "e"]] = np.nan
         return g[keys + ["v", "e", "n"]]
 
-    if count_cols is not None:
-        wc, wb = prepared(clean_df), prepared(bkg_df)
     ca, ba = pooled(wc), pooled(wb)
-    if ca.empty or ba.empty:
-        return pd.DataFrame(columns=["species_group", "p_bin_center",
-                                     "ratio", "ratio_err", "insufficient_stats"])
-    m = ca.merge(ba, on=["species_group", "p_bin_center"], how="inner",
+    out_cols = ["species_group", "p_bin_center",
+                "ratio", "ratio_err", "insufficient_stats"]
+    if ca.empty and ba.empty:
+        return pd.DataFrame(columns=out_cols)
+    # Both sides emit a row per (species_group, p_bin) that appears in the
+    # (region-filtered) input frames, so the join keeps the full grid;
+    # one-side-only keys surface through the suffixed NaN columns below.
+    m = ca.merge(ba, on=["species_group", "p_bin_center"], how="outer",
                  suffixes=("_clean", "_bkg"))
+    for col in ("v_clean", "e_clean", "n_clean", "v_bkg", "e_bkg", "n_bkg"):
+        m[col] = m[col].fillna(0.0 if col.startswith("n") else np.nan)
     with np.errstate(divide="ignore", invalid="ignore"):
         m["ratio"] = m["v_bkg"] / m["v_clean"]
         # ABSOLUTE-error propagation, r = b/c  ->  dr = sqrt((eb/c)^2 +

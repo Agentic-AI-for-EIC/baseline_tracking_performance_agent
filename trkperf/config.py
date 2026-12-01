@@ -297,6 +297,14 @@ MIN_ENTRIES_PER_BIN: int = 50
 # ---------------------------------------------------------------------------
 RESOLUTION_FIT_HIST_RANGE: tuple[float, float] = (-0.5, 0.5)  # in Delta(p)/p
 RESOLUTION_FIT_HIST_BINS: int = 100
+#: Per-bin error bars resample the WHOLE two-pass protocol this many times
+#: (seeded from the data hash -> deterministic reruns) and take
+#: sigma_err = max(bootstrap scatter, sigma/sqrt(2 n_core)). MC (2026-12-01)
+#: showed the analytic bound is ~1.2-1.45x optimistic once non-Gaussian tails
+#: exist: the extra scatter is pass-2 window jitter driven by the tail
+#: fraction, which a within-window kurtosis correction cannot see.
+#: 0 disables the bootstrap (pure analytic bound).
+RESOLUTION_FIT_BOOTSTRAP: int = 40
 RESOLUTION_FIT_CORE_SIGMA: float = 3.0  # refit window = +/- N * first-pass sigma
 # Physical upper bound on the reported resolution: sigma on
 # Delta(p)/p = (p_reco - p_truth) / p_truth. A width of 1.0 means a 100%

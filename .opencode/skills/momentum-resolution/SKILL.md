@@ -37,9 +37,12 @@ to its Gaussian core with **ROOT** (`TH1F.Fit(TF1("gaus"), "S Q R N L")` —
 binned likelihood, two-pass core
 refit over +/- `RESOLUTION_FIT_CORE_SIGMA` sigma) — not scipy, so a human
 re-fit in a ROOT session reproduces the numbers. Reported errors are the
-core estimates sigma_err = sigma/sqrt(2*n_core), mu_err = sigma/sqrt(n_core)
-(= ROOT's covariance under the likelihood fit; the old default Pearson chi2
-inflated errors 50-200% in 50-130-entry bins and biased sigma up there)
+core bound sigma/sqrt(2*n_core) FLOORED UP by a 40-trial seeded bootstrap
+of the whole two-pass protocol (mu_err scaled by the same factor): tail
+fraction jitters the pass-2 window, so the pure bound is ~1.2-1.45x
+optimistic on tail-heavy bins (MC-measured); the old default Pearson chi2
+additionally inflated par errors 50-200% and biased sigma up in 50-130-entry
+bins
 chi2/ndf is the binned Poisson (Baker-Cousins) deviance G^2 at the ML
 minimum (asymptotically chi2). A failed
 pass-2 core refit makes the bin non-converged - pass 1's tail-contaminated

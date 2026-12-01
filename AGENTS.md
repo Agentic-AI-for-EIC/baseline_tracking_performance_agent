@@ -231,9 +231,13 @@ any PID number.
   below. The fit is a binned POISSON LIKELIHOOD fit (2026-11-30): the
   default Pearson chi2 mis-curves the 100-bin window when a thin bin leaves
   50-60 empty bins (inflating par errors 2-5x and biasing sigma).
-  sigma_err = sigma/sqrt(2 n_core), mu_err = sigma/sqrt(n_core) — now equal
-  to ROOT's own covariance under "L"; chi2/ndf is a Pearson goodness-of-fit
-  recomputed at the ML minimum as the binned Poisson (Baker-Cousins)
+  sigma_err = max(bootstrap scatter, sigma/sqrt(2 n_core)), mu_err scaled by
+  the same factor (40-trial seeded full-protocol bootstrap,
+  config.RESOLUTION_FIT_BOOTSTRAP; the analytic bound alone is ~1.2-1.45x
+  optimistic on tail-bearing bins - MC-measured; bootstrap = max(16,40%)
+  valid trials, factor capped at 4; bootstrap=0 restores the pure bound);
+  ROOT's own "L" covariance agrees with the bound, so it is not used;
+  chi2/ndf is recomputed at the ML minimum as the binned Poisson (Baker-Cousins)
   deviance G^2 ~ chi2_{nbins-npar} (res.Chi2() under "L" is -2 ln L).
 - Efficiency: report both within-acceptance (matched / in-acceptance truth)
   and absolute (matched / all generated truth); a match additionally

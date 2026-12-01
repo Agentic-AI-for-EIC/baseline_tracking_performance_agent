@@ -7,6 +7,7 @@ p/eta binning without needing anything from resolution.py).
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 
 import numpy as np
@@ -157,6 +158,7 @@ def fit_gaussian_core(
     n_bins: int = config.RESOLUTION_FIT_HIST_BINS,
     core_sigma: float = config.RESOLUTION_FIT_CORE_SIGMA,
     max_sigma: float = config.RESOLUTION_MAX_SIGMA,
+    bootstrap: int | None = None,
 ) -> GaussianFitResult:
     """Two-pass Gaussian fit to the core of a residual distribution, using ROOT.
 
@@ -183,6 +185,13 @@ def fit_gaussian_core(
     the entries inside the final fit range. chi2/ndf is computed explicitly
     as the binned Poisson (Baker-Cousins) deviance G^2, asymptotically
     chi2 with nbins-npar dof (res.Chi2() under "L" is -2 ln L, not usable).
+
+    sigma_err/mu_err: analytic Gaussian-core bound (sigma/sqrt(2 n_core),
+    sigma/sqrt(n_core)) FLOORED UP by a seeded n-bootstrap of the whole
+    two-pass protocol (config.RESOLUTION_FIT_BOOTSTRAP trials; the tail-
+    driven pass-2 window jitter makes the analytic bound ~1.2-1.45x
+    optimistic on tail-bearing bins, MC-measured; a within-window kurtosis
+    correction does NOT capture it).
 
     The Gaussian's sigma is constrained (via TF1::SetParLimits) to
     [0, max_sigma]. Since resolution is defined on
@@ -300,81 +309,145 @@ def fit_gaussian_core(
                 gof += c_i * np.log(c_i / m_i)
         return popt, perr, float(2.0 * gof), nb - 3
 
-    # Pass-1 range: robust core window from the data itself (median +/- 5 x
-    # 1.4826 x MAD, >= one hist_range bin wide), clipped to the configured
-    # range. A fixed +/-0.5 window would bin a 0.004-wide core in 0.01 steps,
-    # so pass 2 could never resolve it.
-    if n_entries >= 8:
-        med0 = float(np.median(values))
-        mad0 = float(np.median(np.abs(values - med0)))
-        half = max(5.0 * 1.4826 * mad0,
-                   (hist_range[1] - hist_range[0]) / n_bins)
-        r1 = (max(hist_range[0], med0 - half), min(hist_range[1], med0 + half))
-    else:
-        r1 = hist_range
-    pass1 = _fit(values, r1)
-    if pass1 is None:
-        return GaussianFitResult(n_entries, *([float("nan")] * 4), float("nan"), 0, False)
-
-    popt1, _perr1, _chi2_1, _ndf_1 = pass1
-    mu1, sigma1 = popt1[1], popt1[2]
-    core_range = (mu1 - core_sigma * abs(sigma1), mu1 + core_sigma * abs(sigma1))
-    pass2 = _fit(values, core_range)
-    if pass2 is None:
-        # No clean core refit: pass 1's width includes the non-Gaussian tails
-        # (brems, mis-reconstruction), so reporting it as a converged CORE
-        # width would be silently wrong. Flag the bin non-converged instead.
-        return GaussianFitResult(
-            n_entries=n_entries, mu=float("nan"), sigma=float("nan"),
-            mu_err=float("nan"), sigma_err=float("nan"),
-            chi2=float("nan"), ndf=0, converged=False)
-    popt, perr, chi2, ndf = pass2
-    used_range = core_range
-    mu, sigma = popt[1], popt[2]
-
-    sigma = abs(sigma)
-    # ROOT's TF1 float parameters are in [0, max_sigma] by construction, and
-    # a boundary-pinned sigma was already rejected above. As a final guard,
-    # also reject a center that sits far outside the data's central mass with
-    # a poor chi2 (a sign the fit collapsed onto a spurious blob).
-    median = float(np.median(values))
-    median_dist = abs(mu - median)
-    far_and_bad_chi2 = (
-        median_dist > 3.0 * (sigma + 1e-9)
-        and (chi2 / ndf if ndf > 0 else 1.0) > 5.0
-    )
-    if far_and_bad_chi2 or not np.all(np.isfinite(perr)):
-        return GaussianFitResult(
-            n_entries=n_entries,
-            mu=float("nan"),
-            sigma=float("nan"),
-            mu_err=float("nan"),
-            sigma_err=float("nan"),
-            chi2=float("nan"),
-            ndf=0,
-            converged=False,
+    def _fit_fast(vals: np.ndarray, rng: tuple) -> tuple | None:
+        """_fit equivalent building the histogram via np.histogram +
+        SetContent (O(C) ROOT calls instead of one Fill per entry) - used
+        only by bootstrap trials, where the primary-fit bit-compatibility
+        with the Fill path does not matter (verified equal bin contents;
+        fit start-seed via GetRMS sees identical contents either way)."""
+        if not (np.isfinite(rng[0]) and np.isfinite(rng[1])) or rng[0] >= rng[1]:
+            return None
+        edges = np.linspace(rng[0], rng[1], n_bins + 1)
+        counts, _ = np.histogram(vals, bins=edges)
+        h = ROOT.TH1F(_next_root_name("h"), "h", n_bins, rng[0], rng[1])
+        h.SetDirectory(0)
+        for i, c in enumerate(counts):
+            if c:
+                h.SetBinContent(i + 1, float(c))
+        nb_low = int(np.count_nonzero(vals < rng[0]))
+        nb_hi = int(np.count_nonzero(vals > rng[1]))
+        if nb_low:
+            h.SetBinContent(0, float(nb_low))
+        if nb_hi:
+            h.SetBinContent(n_bins + 1, float(nb_hi))
+        if int(counts.sum()) < 4:
+            return None
+        f = ROOT.TF1(_next_root_name("f"), "gaus", rng[0], rng[1])
+        f.SetParLimits(2, 1e-9, float(max_sigma))
+        peak_bin = int(h.GetMaximumBin())
+        f.SetParameters(
+            float(h.GetBinContent(peak_bin)),
+            float(h.GetBinCenter(peak_bin)),
+            max(1e-9, min(float(h.GetRMS()), max_sigma)),
         )
+        try:
+            res = h.Fit(f, "S Q R N L")
+            if res.IsEmpty() or res.Status() != 0:
+                return None
+            popt = list(res.Parameters())
+            perr = list(res.Errors())
+        except Exception:
+            return None
+        if popt[2] >= max_sigma * 0.999:
+            return None
+        gof = 0.0
+        for i in range(1, n_bins + 1):
+            c_i = h.GetBinContent(i)
+            m_i = max(f.Eval(h.GetBinCenter(i)), 1e-300)
+            gof += m_i - c_i
+            if c_i > 0:
+                gof += c_i * np.log(c_i / m_i)
+        return popt, perr, float(2.0 * gof), n_bins - 3
 
-    # Unbinned Gaussian-core error estimates (see docstring): relative width
-    # error 1/sqrt(2 n_core), centroid error sigma/sqrt(n_core). A core with
-    # fewer than 4 in-range entries is not a measurement - flag it.
-    n_core = int(np.count_nonzero((values >= used_range[0]) & (values <= used_range[1])))
-    if n_core < 4:
+    def _protocol(vals: np.ndarray, fast: bool) -> dict | None:
+        """The full two-pass core fit + guards; None = not converged."""
+        _fit_ = _fit_fast if fast else _fit
+        n_e = len(vals)
+        # Pass-1 range: robust core window from the data itself (median +/- 5 x
+        # 1.4826 x MAD, >= one hist_range bin wide), clipped to the configured
+        # range. A fixed +/-0.5 window would bin a 0.004-wide core in 0.01
+        # steps, so pass 2 could never resolve it.
+        if n_e >= 8:
+            med0 = float(np.median(vals))
+            mad0 = float(np.median(np.abs(vals - med0)))
+            half = max(5.0 * 1.4826 * mad0,
+                       (hist_range[1] - hist_range[0]) / n_bins)
+            r1 = (max(hist_range[0], med0 - half), min(hist_range[1], med0 + half))
+        else:
+            r1 = hist_range
+        pass1 = _fit_(vals, r1)
+        if pass1 is None:
+            return None
+        popt1, _perr1, _chi2_1, _ndf_1 = pass1
+        mu1, sigma1 = popt1[1], popt1[2]
+        core_range = (mu1 - core_sigma * abs(sigma1), mu1 + core_sigma * abs(sigma1))
+        pass2 = _fit_(vals, core_range)
+        if pass2 is None:
+            # No clean core refit: pass 1's width includes the non-Gaussian
+            # tails (brems, mis-reconstruction), so reporting it as a
+            # converged CORE width would be silently wrong.
+            return None
+        popt, perr, chi2, ndf = pass2
+        mu, sigma = float(popt[1]), abs(float(popt[2]))
+        # Reject a center far outside the data's central mass with a poor
+        # goodness-of-fit (the fit collapsed onto a spurious blob).
+        med = float(np.median(vals))
+        if (abs(mu - med) > 3.0 * (sigma + 1e-9)
+                and (chi2 / ndf if ndf > 0 else 1.0) > 5.0):
+            return None
+        if not np.all(np.isfinite(perr)):
+            return None
+        n_core = int(np.count_nonzero((vals >= core_range[0]) & (vals <= core_range[1])))
+        if n_core < 4:
+            return None
+        return dict(mu=mu, sigma=sigma, chi2=chi2, ndf=ndf, n_core=n_core)
+
+    result = _protocol(values, fast=False)
+    if result is None:
         return GaussianFitResult(
             n_entries=n_entries, mu=float("nan"), sigma=float("nan"),
             mu_err=float("nan"), sigma_err=float("nan"),
             chi2=float("nan"), ndf=0, converged=False)
+    sigma = result["sigma"]
+    n_core = result["n_core"]
+    # Analytic floor: unbinned Gaussian-core bound sigma/sqrt(2 n_core),
+    # mu sigma/sqrt(n_core) (see docstring).
     sigma_err = float(sigma / np.sqrt(2.0 * n_core))
     mu_err = float(sigma / np.sqrt(float(n_core)))
 
+    if bootstrap is None:
+        bootstrap = config.RESOLUTION_FIT_BOOTSTRAP
+    if bootstrap and n_entries >= 24 and n_core >= 8:
+        # Seeded full-protocol bootstrap: resample, rerun BOTH passes
+        # (window jitter included), take the empirical scatter when it
+        # exceeds the analytic bound. Seed from the data hash -> identical
+        # errors on every rerun of the same bin (reproducibility).
+        seed = int.from_bytes(
+            hashlib.blake2b(np.ascontiguousarray(values).tobytes(),
+                            digest_size=8).digest(), "little")
+        rg = np.random.default_rng(seed)
+        trials = int(bootstrap)
+        draws = []
+        for _ in range(trials):
+            idx = rg.integers(0, n_entries, n_entries)
+            r = _protocol(values[idx], fast=True)
+            if r is not None:
+                draws.append(r["sigma"])
+        if len(draws) >= max(16, int(0.4 * trials)):
+            scatter = float(np.std(draws, ddof=1))
+            if scatter > sigma_err:
+                factor = min(scatter / sigma_err, 4.0)
+                sigma_err *= factor
+                mu_err *= factor
+
     return GaussianFitResult(
         n_entries=n_entries,
-        mu=float(mu),
-        sigma=float(sigma),
+        mu=result["mu"],
+        sigma=sigma,
         mu_err=mu_err,
         sigma_err=sigma_err,
-        chi2=chi2,
-        ndf=ndf,
+        chi2=result["chi2"],
+        ndf=result["ndf"],
         converged=True,
     )
 
