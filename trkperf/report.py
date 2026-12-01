@@ -405,7 +405,7 @@ def bkg_over_clean_ratio(
     """
     from . import binning
 
-    def pooled(df):
+    def prepared(df):
         w = df.copy()
         w["species_group"] = (w["species"].map(lambda s: SPECIES_GROUPS.get(s, s))
                               if "species" in w.columns else "all")
@@ -415,6 +415,33 @@ def bkg_over_clean_ratio(
             if eta_window is not None:
                 lo, hi = eta_window
                 w = w[(w["eta_bin_center"] >= lo) & (w["eta_bin_center"] <= hi)]
+        return w
+
+    def sigma_valid(w):
+        ok = np.isfinite(w[value_col])
+        if "fit_converged" in w.columns:
+            ok = ok & (w["fit_converged"] == True)  # noqa: E712
+        if "n_matched" in w.columns:
+            ok = ok & (w["n_matched"].to_numpy(dtype=float) > 0)
+        return ok
+
+    wc, wb = prepared(clean_df), prepared(bkg_df)
+    if count_cols is None:
+        # POOL ONLY OVER CELLS VALID ON BOTH SIDES. Each side's converged
+        # sigma set differs (thin bkg cells drop out); pooling each side
+        # over its OWN cell set makes clean average far-|eta| wide-sigma
+        # cells that bkg cannot contribute - a Simpson composition bias
+        # that faked 0.6-0.9 "improvement" dips in the ratio figures.
+        # Intersect at (species, p_bin, eta_bin) granularity, THEN pool.
+        jkeys = [k for k in ("species", "p_bin_center", "eta_bin_center")
+                 if k in wc.columns and k in wb.columns]
+        vk = set(map(tuple, wc.loc[sigma_valid(wc), jkeys].to_numpy()))
+        vk &= set(map(tuple, wb.loc[sigma_valid(wb), jkeys].to_numpy()))
+        if jkeys:
+            wc = wc[[tuple(x) in vk for x in wc[jkeys].to_numpy()]]
+            wb = wb[[tuple(x) in vk for x in wb[jkeys].to_numpy()]]
+
+    def pooled(w):
         if w.empty:
             return pd.DataFrame(columns=["species_group", "p_bin_center", "v", "e", "n"])
         keys = ["species_group", "p_bin_center"]
@@ -431,8 +458,9 @@ def bkg_over_clean_ratio(
         else:
             # width/σ metric (resolution): N-weighted mean over the region's
             # eta bins (NOT inverse-variance - sigma_err is itself
-            # sigma/sqrt(2N), see aggregate_eta_species), excluding
-            # non-converged fits; pooled error = v / sqrt(2 * sum(N)).
+            # sigma/sqrt(2N), see aggregate_eta_species). Non-converged /
+            # NaN cells were already removed by the both-sides intersection
+            # above (count metrics keep their full identical grids).
             ok = np.isfinite(w[value_col])
             if "fit_converged" in w.columns:
                 ok = ok & (w["fit_converged"] == True)  # noqa: E712
@@ -456,7 +484,9 @@ def bkg_over_clean_ratio(
             g.loc[g["_w"] <= 0, ["v", "e"]] = np.nan
         return g[keys + ["v", "e", "n"]]
 
-    ca, ba = pooled(clean_df), pooled(bkg_df)
+    if count_cols is not None:
+        wc, wb = prepared(clean_df), prepared(bkg_df)
+    ca, ba = pooled(wc), pooled(wb)
     if ca.empty or ba.empty:
         return pd.DataFrame(columns=["species_group", "p_bin_center",
                                      "ratio", "ratio_err", "insufficient_stats"])
