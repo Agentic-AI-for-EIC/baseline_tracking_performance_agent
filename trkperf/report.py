@@ -420,10 +420,11 @@ def bkg_over_clean_ratio(
     same estimator as :func:`aggregate_eta_species`. Then
     ``ratio = v_bkg / v_clean``. clean and bkg are INDEPENDENT samples, so the
     ratio's band combines the two SIDES' own intervals - count metrics
-    propagate their per-side Clopper-Pearson bounds
-    (``r in [lo_b/hi_c, hi_b/lo_c]``, asymmetric); sigma metrics use the
-    Gaussian delta method (finite even when the numerator is exactly 0).
-    The ratio is never treated as a binomial fraction itself. A cell is
+    propagate their per-side Clopper-Pearson endpoints through
+    Newcombe/MOVER-R (log-scale recovery ``R*exp(+/-sqrt(V_b+V_c))``;
+    zero numerator -> ``[0, hi_b/lo_c]``); sigma metrics use the Gaussian
+    delta method (finite even when the numerator is exactly 0). The ratio
+    is never treated as a binomial fraction itself. A cell is
     flagged insufficient when
     either side lacks statistics, so a ratio never mixes a real number
     against a thin one. ratio 1 = background changed nothing; <1
@@ -565,22 +566,22 @@ def bkg_over_clean_ratio(
         # an event), so the ratio's uncertainty combines the two SIDES'
         # intervals - it is not itself a binomial fraction and no
         # binomial_interval is ever taken on the ratio.
-        #  count metrics: interval propagation of the per-side C-P bounds,
-        #    r in [lo_b/hi_c, hi_b/lo_c]  (independent, positive denominators)
+        #  count metrics: Newcombe/MOVER-R from the per-side C-P endpoints
+        #    (independent samples; zero numerator handled one-sidedly)
         #  width (sigma) metrics: Gaussian delta method on the independent
         #    per-side errors, r +/- sqrt((eb/c)^2 + (b*ec/c^2)^2).
         den = m["v_clean"]
         if count_cols is not None:
-            hi_c = m["v_hi_clean"].where(m["v_hi_clean"] > 0, np.nan)
-            hi_b = m["v_hi_bkg"].where(m["v_hi_bkg"] > 0, np.nan)
-            lo_c = m["v_lo_clean"].where(m["v_lo_clean"] > 0, np.nan)
-            # lower bound uses lo_b (may be 0 -> ratio bound 0); upper bound
-            # needs lo_c > 0 (lo_c == 0 only if k_c == 0, i.e. v_c == 0 ->
-            # the ratio is NaN'd as an undefined denominator below anyway).
-            r_lo_bound = m["v_lo_bkg"] / hi_c
-            r_hi_bound = hi_b / lo_c
-            m["ratio_err_low"] = (m["ratio"] - r_lo_bound).clip(lower=0.0)
-            m["ratio_err_up"] = (r_hi_bound - m["ratio"]).clip(lower=0.0)
+            # Newcombe/MOVER-R band for the ratio of two INDEPENDENT
+            # binomial fractions, from each side's own C-P endpoints
+            # (binning.ratio_interval_mover): log-scale recovery
+            # R*exp(+/-sqrt(V_b + V_c)); k_b = 0 -> [0, hi_b/lo_c].
+            _r, _rl, _ru = binning.ratio_interval_mover(
+                m["v_bkg"], m.get("v_lo_bkg"), m.get("v_hi_bkg"),
+                m["v_clean"], m.get("v_lo_clean"), m.get("v_hi_clean"))
+            m["ratio"] = _r
+            m["ratio_err_low"] = (m["ratio"] - _rl).clip(lower=0.0)
+            m["ratio_err_up"] = (_ru - m["ratio"]).clip(lower=0.0)
             m["ratio_err"] = m[["ratio_err_low", "ratio_err_up"]].max(axis=1)
             m = m.drop(columns=[c for c in ("v_lo_bkg", "v_hi_bkg",
                                             "v_lo_clean", "v_hi_clean")

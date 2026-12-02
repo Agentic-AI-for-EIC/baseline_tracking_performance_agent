@@ -513,6 +513,67 @@ def binomial_interval(k: np.ndarray | int, n: np.ndarray | int,
     return lo, hi
 
 
+def _mover_log_var(v: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
+    """MOVER variance of ln(theta) recovered from the component's own CI.
+
+    Newcombe's log-scale recovery: Var(ln theta) ~ ln(theta/lo) * ln(hi/theta)
+    - the product of the two log distances, which stays finite even when the
+    component interval is wildly asymmetric (far better behaved near the
+    edges than (sigma/theta)^2). At the theta = 1 edge the product form
+    vanishes (ln(hi/theta) = 0) and would claim zero variance, so there the
+    symmetric half-width ((ln hi - ln lo)/2)^2 is used instead. NaN wherever
+    the component itself is not in (0, 1].
+    """
+    v = np.asarray(v, dtype=float)
+    lo = np.asarray(lo, dtype=float)
+    hi = np.asarray(hi, dtype=float)
+    interior = (v > 0) & (lo > 0) & (hi > 0) & (v < 1)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        prod = np.log(v / np.where(lo > 0, lo, np.nan)) * np.log(np.where(hi > 0, hi, np.nan) / v)
+        sym = ((np.log(np.where(hi > 0, hi, np.nan))
+                - np.log(np.where(lo > 0, lo, np.nan))) / 2.0) ** 2
+    out = np.where(v < 1, prod, sym)          # theta==1 -> symmetric form
+    return np.where(interior | (v == 1.0), out, np.nan)
+
+
+def ratio_interval_mover(v_b, lo_b, hi_b, v_c, lo_c, hi_c) -> tuple:
+    """Newcombe/MOVER-R confidence band for the ratio R = theta_b/theta_c of
+    two INDEPENDENT quantities from their separate CI endpoints.
+
+    The ratio of two independent samples is itself no binomial fraction: the
+    band combines the two components' log-scale variances recovered from
+    their own intervals (Newcombe 2010; MOVER-R):
+        R_low = R * exp(-sqrt(V_b + V_c)),  R_up = R * exp(+sqrt(V_b + V_c)).
+    Zero counts:
+      * theta_b == 0 (e.g. the zero-fake-rate bins): log MOVER degenerates;
+        the band is [0, hi_b / lo_c] - touches zero from below, one-sided
+        upper limit above (lo_c > 0 whenever theta_c > 0).
+      * theta_c == 0 or any endpoint undefined -> (nan, nan) (an undefined
+        denominator is not a measurement; callers NaN the ratio anyway).
+    Assumes lo <= v <= hi, all in [0, 1] (binomial fractions); conservative
+    like the Clopper-Pearson components it is built from.
+    """
+    v_b = np.asarray(v_b, dtype=float)
+    v_c = np.asarray(v_c, dtype=float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ratio = v_b / v_c
+        V = (_mover_log_var(v_b, lo_b, hi_b)
+             + _mover_log_var(v_c, lo_c, hi_c))
+        s_ln = np.sqrt(V)
+        r_low = ratio * np.exp(-s_ln)
+        r_up = ratio * np.exp(s_ln)
+        zero_num = (v_b == 0) & (v_c > 0)
+        r_low = np.where(zero_num, 0.0, r_low)
+        lo_c_a = np.asarray(lo_c, dtype=float)
+        r_up = np.where(zero_num,
+                        np.asarray(hi_b, dtype=float) / np.where(lo_c_a > 0, lo_c_a, np.nan),
+                        r_up)
+    invalid = ~((v_c > 0) & np.isfinite(ratio))
+    r_low = np.where(invalid, np.nan, r_low)
+    r_up = np.where(invalid, np.nan, r_up)
+    return ratio, r_low, np.clip(r_up, 0.0, None)
+
+
 def binomial_error(k: np.ndarray | int, n: np.ndarray | int) -> np.ndarray:
     """Conservative symmetric width of binomial_interval: max(value - lo,
     hi - value), the 95 % CL TEfficiency (Clopper-Pearson) half-span.

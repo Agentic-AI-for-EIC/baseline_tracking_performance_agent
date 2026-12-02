@@ -1726,14 +1726,48 @@ class TestRatioPooling(unittest.TestCase):
         from trkperf import binning
         lo_c, hi_c = binning.binomial_interval(20, 1000)
         lo_b, hi_b = binning.binomial_interval(40, 1000)
+        # Newcombe/MOVER-R: Var(ln R) = ln(b/lo_b)ln(hi_b/b)+ln(c/lo_c)ln(hi_c/c)
+        V = (np.log(0.04 / lo_b) * np.log(hi_b / 0.04)
+             + np.log(0.02 / lo_c) * np.log(hi_c / 0.02))
+        s = np.sqrt(V)
         self.assertAlmostEqual(float(m["ratio"].iloc[0]), 2.0, places=12)
         self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]),
-                               2.0 - lo_b / hi_c, places=9)
+                               2.0 * (1 - np.exp(-s)), places=9)
         self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
-                               hi_b / lo_c - 2.0, places=9)
+                               2.0 * (np.exp(s) - 1), places=9)
         self.assertNotAlmostEqual(float(m["ratio_err_low"].iloc[0]),
-                                  float(m["ratio_err_up"].iloc[0]),
-                                  places=4)
+                                  float(m["ratio_err_up"].iloc[0]), places=4)
+        # tighter than the conservative interval-arithmetic bound
+        self.assertLess(float(m["ratio_err_up"].iloc[0]), hi_b / lo_c - 2.0)
+
+    def test_ratio_mover_handles_edges(self):
+        from trkperf import binning
+        def fr(k, n):
+            return pd.DataFrame([{"species": "pi+", "p_bin_center": 1.0,
+                                  "eta_bin_center": -0.25, "fake_rate": k / n,
+                                  "fake_rate_err": 0.001, "n_fake": k,
+                                  "n_tracks": n, "insufficient_stats": False}])
+        # k_b == 0: band [0, hi_b/lo_c], no NaN from log(0)
+        m = report.bkg_over_clean_ratio(fr(20, 1000), fr(0, 1000),
+                                        "fake_rate", "fake_rate_err",
+                                        count_cols=("n_fake", "n_tracks"))
+        lo_c, hi_c = binning.binomial_interval(20, 1000)
+        lo_b, hi_b = binning.binomial_interval(0, 1000)
+        self.assertEqual(float(m["ratio_err_low"].iloc[0]), 0.0)
+        self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
+                               hi_b / lo_c, places=9)
+        # clean at k_c == n_c (v=1): log-variance must stay POSITIVE
+        # (symmetric form at the 1 edge), not collapse to zero
+        m2 = report.bkg_over_clean_ratio(fr(100, 100), fr(50, 1000),
+                                         "fake_rate", "fake_rate_err",
+                                         count_cols=("n_fake", "n_tracks"))
+        self.assertTrue(np.isfinite(m2["ratio_err_up"].iloc[0]))
+        self.assertGreater(float(m2["ratio_err_up"].iloc[0]), 0.0)
+        # denominator 0 -> NaN ratio, not inf
+        m3 = report.bkg_over_clean_ratio(fr(0, 1000), fr(5, 1000),
+                                         "fake_rate", "fake_rate_err",
+                                         count_cols=("n_fake", "n_tracks"))
+        self.assertTrue(bool(np.isnan(m3["ratio"].iloc[0])))
 
     def test_ratio_sigma_n_excludes_nonconverged(self):
         # >=50 non-converged entries must NOT clear the floor for the pooled

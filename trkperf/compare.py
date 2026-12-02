@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from . import report
+from . import binning, report
 
 #: Candidate bin-identifying columns to join clean vs bkg results on. Only
 #: the ones actually present in both DataFrames are used (fake_rate has no
@@ -155,12 +155,12 @@ def compare_metric(
             eu_c = pd.to_numeric(merged[f"{err_col}_up_clean"], errors="coerce").to_numpy(float)
             el_b = pd.to_numeric(merged[f"{err_col}_low_bkg"], errors="coerce").to_numpy(float)
             eu_b = pd.to_numeric(merged[f"{err_col}_up_bkg"], errors="coerce").to_numpy(float)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                r_lo = (bkg_val - el_b) / (clean_val + eu_c)
-                den_hi = clean_val - el_c
-                r_hi = np.where(den_hi > 0, (bkg_val + eu_b) / np.where(den_hi > 0, den_hi, np.nan), np.nan)
-            merged[f"{value_col}_ratio_bkg_over_clean_err_low"] = np.clip(ratio - r_lo, 0.0, None)
-            merged[f"{value_col}_ratio_bkg_over_clean_err_up"] = np.clip(r_hi - ratio, 0.0, None)
+            _r0, _rl, _ru = binning.ratio_interval_mover(
+                bkg_val, bkg_val - el_b, bkg_val + eu_b,
+                clean_val, clean_val - el_c, clean_val + eu_c)
+            merged[f"{value_col}_ratio_bkg_over_clean"] = _r0
+            merged[f"{value_col}_ratio_bkg_over_clean_err_low"] = np.clip(_r0 - _rl, 0.0, None)
+            merged[f"{value_col}_ratio_bkg_over_clean_err_up"] = np.clip(_ru - _r0, 0.0, None)
         merged[f"{value_col}_diff_bkg_minus_clean"] = diff
         merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
 
