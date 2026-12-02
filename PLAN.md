@@ -674,3 +674,8 @@ sigma/mu bit-identical to Phase G, sigma_err median inflated x1.35-1.38,
 ratio pull |z|<2 in all 24 plottable cells (was up to 3.9). Each side
 pools with its OWN n_matched weights over the shared cells - documented
 estimator choice, ~1-4 % vs common-N weighting on a few endcap points.
+(d) Audit follow-up: aggregate_eta_species (grouped plots) now propagates
+members' sigma_err the same way (median bar inflation x1.65); 16 grouped
+resolution PNGs re-rendered offline; _fit_fast mirrors _fit's Ndf<=0
+degenerate guard; regression tests added for the Simpson intersection,
+member-err propagation and bootstrap determinism/inflation.
