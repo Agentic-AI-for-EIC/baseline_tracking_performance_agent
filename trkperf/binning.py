@@ -344,6 +344,10 @@ def fit_gaussian_core(
             res = h.Fit(f, "S Q R N L")
             if res.IsEmpty() or res.Status() != 0:
                 return None
+            if int(res.Ndf()) <= 0:
+                # degenerate (resample collapsed into <=3 occupied bins):
+                # no meaningful covariance - mirror _fit's guard.
+                return None
             popt = list(res.Parameters())
             perr = list(res.Errors())
         except Exception:

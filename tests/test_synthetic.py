@@ -1111,7 +1111,11 @@ class TestEtaRegions(unittest.TestCase):
         # switching: sigma_err is derived FROM sigma/N, so 1/err^2 weights
         # re-introduce a sample-size bias.
         self.assertAlmostEqual(row["sigma"], 0.15, places=6)
-        self.assertAlmostEqual(row["sigma_err"], 0.15 / np.sqrt(2 * 400), places=9)
+        # error propagates the MEMBERS' sigma_err (bootstrap-carrying):
+        # sqrt((200*0.01)^2 + (200*0.02)^2) / 400
+        self.assertAlmostEqual(row["sigma_err"],
+                               np.sqrt((200 * 0.01) ** 2 + (200 * 0.02) ** 2) / 400,
+                               places=9)
         # n = entries actually IN the pooled mean (non-converged row excluded),
         # so the statistics floor reflects what the value is made of.
         self.assertEqual(row["n"], 400.0)
@@ -1617,6 +1621,42 @@ class TestRatioPooling(unittest.TestCase):
                                         "sigma", "sigma_err", count_cols=None)
         self.assertAlmostEqual(float(m["ratio"].iloc[0]), 1.5, places=6)
 
+    def test_shared_cell_intersection_blocks_simpson(self):
+        # clean has a second, far-|eta| wide-sigma cell that bkg cannot
+        # contribute (non-converged there); pooling each side over its OWN
+        # cells used to yield a fake 0.2 "improvement".
+        clean = pd.DataFrame([
+            {"species": "pi+", "p_bin_center": 1.0, "eta_bin_center": -0.25,
+             "sigma": 0.10, "sigma_err": 0.005, "n_matched": 100,
+             "fit_converged": True},
+            {"species": "pi+", "p_bin_center": 1.0, "eta_bin_center": 0.75,
+             "sigma": 0.90, "sigma_err": 0.005, "n_matched": 100,
+             "fit_converged": True},
+        ])
+        bkg = pd.DataFrame([
+            {"species": "pi+", "p_bin_center": 1.0, "eta_bin_center": -0.25,
+             "sigma": 0.10, "sigma_err": 0.005, "n_matched": 100,
+             "fit_converged": True},
+            {"species": "pi+", "p_bin_center": 1.0, "eta_bin_center": 0.75,
+             "sigma": 0.90, "sigma_err": float("nan"), "n_matched": 40,
+             "fit_converged": False},
+        ])
+        m = report.bkg_over_clean_ratio(clean, bkg, "sigma", "sigma_err",
+                                        count_cols=None)
+        self.assertAlmostEqual(float(m["ratio"].iloc[0]), 1.0, places=9)
+
+    def test_member_err_propagates_into_ratio_err(self):
+        clean, bkg = self._frame(1.0), self._frame(1.5)
+        m = report.bkg_over_clean_ratio(clean[clean.fit_converged],
+                                        bkg[bkg.fit_converged],
+                                        "sigma", "sigma_err", count_cols=None)
+        # each side: sqrt(sum (N_i e_i)^2)/sum N over the two converged cells
+        # (class _frame: e=(0.001, 0.001) at N=(300, 100))
+        e_side = np.sqrt((300 * 0.001) ** 2 + (100 * 0.001) ** 2) / 400.0
+        v_c = 0.125
+        expect = np.sqrt((e_side / v_c) ** 2 + (1.5 * v_c * e_side / v_c ** 2) ** 2)
+        self.assertAlmostEqual(float(m["ratio_err"].iloc[0]), float(expect), places=9)
+
     def test_zero_value_yields_finite_absolute_error(self):
         # count-based: bkg k=0 of n>0 -> v=0 with finite Wilson error ->
         # ratio 0.0 and FINITE ratio_err (e_bkg/v_clean), not 0*inf NaN
@@ -1648,6 +1688,37 @@ class TestRatioPooling(unittest.TestCase):
         m = report.bkg_over_clean_ratio(base[base.fit_converged], junk,
                                         "sigma", "sigma_err", count_cols=None)
         self.assertTrue(bool(m["insufficient_stats"].iloc[0]))
+
+class TestBootstrapSigmaErr(unittest.TestCase):
+    """Phase H: sigma_err = max(seeded full-protocol bootstrap scatter,
+    analytic Gaussian-core bound)."""
+
+    def _tail_data(self):
+        rng = np.random.default_rng(99)
+        v = rng.normal(0, 0.03, 400)
+        mask = rng.random(400) < 0.10
+        v[mask] = rng.normal(0, 0.09, int(mask.sum()))
+        return v
+
+    def test_bootstrap_deterministic(self):
+        v = self._tail_data()
+        a = binning.fit_gaussian_core(v)
+        b = binning.fit_gaussian_core(v)
+        self.assertTrue(a.converged and b.converged)
+        self.assertEqual(a.sigma_err, b.sigma_err)
+        self.assertEqual(a.sigma, b.sigma)
+
+    def test_bootstrap_inflates_vs_pure_bound_on_tails(self):
+        v = self._tail_data()
+        base = binning.fit_gaussian_core(v, bootstrap=0)
+        boot = binning.fit_gaussian_core(v, bootstrap=40)
+        bound = base.sigma / np.sqrt(2.0 * (base.n_entries))  # n_core approx
+        self.assertGreaterEqual(base.sigma_err, bound * 0.5)
+        self.assertGreater(boot.sigma_err, base.sigma_err)
+        self.assertLessEqual(boot.sigma_err, 4.0 * base.sigma_err + 1e-12)
+        # sigma/mu values untouched by the bootstrap (error-only change)
+        self.assertEqual(boot.sigma, base.sigma)
+        self.assertEqual(boot.mu, base.mu)
 
 
 if __name__ == "__main__":

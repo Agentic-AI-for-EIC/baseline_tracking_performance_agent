@@ -232,9 +232,11 @@ def aggregate_eta_species(
         (species group, eta region, p bin), e.g. ``("n_in_acceptance",
         "n_generated")``. The value becomes numerator/denominator with a
         Wilson error. If None (resolution sigmas), the value is the
-        n_matched-weighted mean over the group with error
-        value / sqrt(2 * sum(n_matched)) (inverse-variance weights were
-        self-referential through sigma/N - see aggregate_eta_species).
+        n_matched-weighted mean over the group; the error propagates
+        the members' sigma_err as sqrt(sum (N_i e_i)^2)/sum N_i
+        (carries the bootstrap tail inflation), falling back to
+        value/sqrt(2 sum(n_matched)) when member errors are absent
+        (inverse-variance weights were self-referential through sigma/N).
 
     Returns a DataFrame with ``species_group``, ``eta_region``,
     ``p_bin_center``, the value/err columns, summed ``n`` and a recomputed
@@ -317,8 +319,16 @@ def aggregate_eta_species(
                 row[value_col] = float(np.sum(vals[ok] * w) / w.sum())
                 n = float(w.sum())          # entries actually in the pooled mean
                 if err_col:
-                    row[err_col] = (float(row[value_col] / np.sqrt(2.0 * n))
-                                    if n > 0 else np.nan)
+                    e_ok = np.nan_to_num(errs[ok], nan=0.0, posinf=0.0)
+                    if n > 0 and np.isfinite(errs[ok]).any():
+                        # propagate the MEMBERS' sigma_err (which carry the
+                        # bootstrap tail inflation) through the N-weighted
+                        # mean: sqrt(sum (w_i e_i)^2) / sum w_i - same
+                        # convention as bkg_over_clean_ratio.
+                        row[err_col] = float(np.sqrt(np.sum((w * e_ok) ** 2)) / n)
+                    else:
+                        row[err_col] = (float(row[value_col] / np.sqrt(2.0 * n))
+                                        if n > 0 else np.nan)
             else:
                 row[value_col] = np.nan
                 n = 0.0
@@ -392,7 +402,8 @@ def bkg_over_clean_ratio(
     Each side is pooled over the selected eta bins into one value per
     (species group, p bin): count-based metrics sum ``count_cols``
     numerator/denominator (Wilson per-side error); a width/σ metric with
-    ``count_cols=None`` pools n_matched-weighted (error v/sqrt(2N)), the
+    ``count_cols=None`` pools n_matched-weighted (error propagated from
+    members' sigma_err), the
     same estimator as :func:`aggregate_eta_species`. Then
     ``ratio = v_bkg / v_clean`` with ABSOLUTE-error propagation
     ``sqrt((e_bkg/v_clean)^2 + (v_bkg*e_clean/v_clean^2)^2)`` - finite even
