@@ -143,6 +143,24 @@ def compare_metric(
 
         merged[f"{value_col}_ratio_bkg_over_clean"] = ratio
         merged[f"{value_col}_ratio_bkg_over_clean_err"] = ratio_err
+        # Asymmetric band when the per-side tables carry the C-P half
+        # widths (metrics publish *_err_low/_up): clean and bkg are
+        # INDEPENDENT samples, so the ratio bounds come from combining
+        # the two sides' own intervals - (vb-el_b)/(vc+eu_c) <= r <=
+        # (vb+eu_b)/(vc-el_c) - never from a binomial fit to the ratio.
+        elc = f"{err_col}_low_clean"
+        if elc in merged.columns and f"{err_col}_up_clean" in merged.columns \
+           and f"{err_col}_low_bkg" in merged.columns:
+            el_c = pd.to_numeric(merged[elc], errors="coerce").to_numpy(float)
+            eu_c = pd.to_numeric(merged[f"{err_col}_up_clean"], errors="coerce").to_numpy(float)
+            el_b = pd.to_numeric(merged[f"{err_col}_low_bkg"], errors="coerce").to_numpy(float)
+            eu_b = pd.to_numeric(merged[f"{err_col}_up_bkg"], errors="coerce").to_numpy(float)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                r_lo = (bkg_val - el_b) / (clean_val + eu_c)
+                den_hi = clean_val - el_c
+                r_hi = np.where(den_hi > 0, (bkg_val + eu_b) / np.where(den_hi > 0, den_hi, np.nan), np.nan)
+            merged[f"{value_col}_ratio_bkg_over_clean_err_low"] = np.clip(ratio - r_lo, 0.0, None)
+            merged[f"{value_col}_ratio_bkg_over_clean_err_up"] = np.clip(r_hi - ratio, 0.0, None)
         merged[f"{value_col}_diff_bkg_minus_clean"] = diff
         merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
 

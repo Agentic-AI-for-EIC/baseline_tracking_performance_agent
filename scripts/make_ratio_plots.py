@@ -59,7 +59,7 @@ RES_VALUES = [
 ]
 RES_REGIONS = dict(REGION_LABEL, allEta=None)
 YLIM = {"efficiency": (0.5, 1.5), "resolution": (0.5, 3.0)}
-CL = {"efficiency": "Wilson 95% CL", "resolution": "1σ"}
+CL = {"efficiency": "95% CL (two-sample C-P)", "resolution": "1σ"}
 
 
 def _load(path):

@@ -1699,11 +1699,41 @@ class TestRatioPooling(unittest.TestCase):
                                         count_cols=("n_fake", "n_tracks"))
         self.assertEqual(float(m["ratio"].iloc[0]), 0.0)
         self.assertTrue(np.isfinite(m["ratio_err"].iloc[0]))
-        # count branch recomputes per-side errors from POOLED counts (Wilson),
-        # so the expected error uses binomial_error(0, 1000), not the input col
+        # Two INDEPENDENT samples: the count branch combines the sides'
+        # C-P intervals, r in [lo_b/hi_c, hi_b/lo_c]. With k_b=0 -> lo_b=0,
+        # so the band touches 0 (err_low == 0) and extends to hi_b/lo_c.
         from trkperf import binning
-        expect = float(binning.binomial_error(0, 1000)) / 0.02
-        self.assertAlmostEqual(float(m["ratio_err"].iloc[0]), expect, places=9)
+        lo_b, hi_b = binning.binomial_interval(0, 1000)
+        lo_c, hi_c = binning.binomial_interval(20, 1000)
+        self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]), 0.0, places=12)
+        self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
+                               hi_b / lo_c, places=9)
+
+    def test_two_independent_samples_asymmetric_band(self):
+        # Neither side at the edge: band still asymmetric (ratio of
+        # independent binomial intervals), NOT a symmetric binomial CI on
+        # the ratio value itself.
+        clean = pd.DataFrame([{"species": "pi+", "p_bin_center": 1.0,
+                               "eta_bin_center": -0.25, "fake_rate": 0.02,
+                               "fake_rate_err": 0.004, "n_fake": 20,
+                               "n_tracks": 1000, "insufficient_stats": False}])
+        bkg = clean.copy()
+        bkg["fake_rate"] = 0.04
+        bkg["n_fake"] = 40
+        m = report.bkg_over_clean_ratio(clean, bkg, "fake_rate",
+                                        "fake_rate_err",
+                                        count_cols=("n_fake", "n_tracks"))
+        from trkperf import binning
+        lo_c, hi_c = binning.binomial_interval(20, 1000)
+        lo_b, hi_b = binning.binomial_interval(40, 1000)
+        self.assertAlmostEqual(float(m["ratio"].iloc[0]), 2.0, places=12)
+        self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]),
+                               2.0 - lo_b / hi_c, places=9)
+        self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
+                               hi_b / lo_c - 2.0, places=9)
+        self.assertNotAlmostEqual(float(m["ratio_err_low"].iloc[0]),
+                                  float(m["ratio_err_up"].iloc[0]),
+                                  places=4)
 
     def test_ratio_sigma_n_excludes_nonconverged(self):
         # >=50 non-converged entries must NOT clear the floor for the pooled

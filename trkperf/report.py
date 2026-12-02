@@ -418,9 +418,13 @@ def bkg_over_clean_ratio(
     ``count_cols=None`` pools n_matched-weighted (error propagated from
     members' sigma_err), the
     same estimator as :func:`aggregate_eta_species`. Then
-    ``ratio = v_bkg / v_clean`` with ABSOLUTE-error propagation
-    ``sqrt((e_bkg/v_clean)^2 + (v_bkg*e_clean/v_clean^2)^2)`` - finite even
-    when the numerator is exactly 0. A cell is flagged insufficient when
+    ``ratio = v_bkg / v_clean``. clean and bkg are INDEPENDENT samples, so the
+    ratio's band combines the two SIDES' own intervals - count metrics
+    propagate their per-side Clopper-Pearson bounds
+    (``r in [lo_b/hi_c, hi_b/lo_c]``, asymmetric); sigma metrics use the
+    Gaussian delta method (finite even when the numerator is exactly 0).
+    The ratio is never treated as a binomial fraction itself. A cell is
+    flagged insufficient when
     either side lacks statistics, so a ratio never mixes a real number
     against a thin one. ratio 1 = background changed nothing; <1
     (efficiency) or >1 (fake rate, sigma) shows the impact. Pooling first
@@ -486,6 +490,10 @@ def bkg_over_clean_ratio(
                 g["v"] = g["num"] / g["den"]
             g["e"] = binning.binomial_error(g["num"], g["den"])
             g["n"] = g["den"]
+            # per-side binomial C-P interval ENDPOINTS - the ratio of two
+            # independent samples is itself NOT a binomial fraction: combine
+            # the two intervals below, never re-fit a binomial to the ratio.
+            g["v_lo"], g["v_hi"] = binning.binomial_interval(g["num"], g["den"])
         else:
             # width/σ metric (resolution): N-weighted mean over the region's
             # eta bins (NOT inverse-variance - sigma_err is itself
@@ -528,7 +536,10 @@ def bkg_over_clean_ratio(
                 else:
                     g["e"] = g["v"] / np.sqrt(2.0 * g["_w"])
             g.loc[g["_w"] <= 0, ["v", "e"]] = np.nan
-        return g[keys + ["v", "e", "n"]]
+        keep = keys + ["v", "e", "n"]
+        if count_cols is not None:
+            keep += ["v_lo", "v_hi"]
+        return g[keep]
 
     ca, ba = pooled(wc), pooled(wb)
     out_cols = ["species_group", "p_bin_center",
@@ -542,16 +553,43 @@ def bkg_over_clean_ratio(
                  suffixes=("_clean", "_bkg"))
     for col in ("v_clean", "e_clean", "n_clean", "v_bkg", "e_bkg", "n_bkg"):
         m[col] = m[col].fillna(0.0 if col.startswith("n") else np.nan)
+    if count_cols is not None:
+        # one-side-empty outer joins lack the endpoint columns entirely
+        for col in ("v_lo_clean", "v_hi_clean", "v_lo_bkg", "v_hi_bkg"):
+            if col not in m.columns:
+                m[col] = np.nan
     with np.errstate(divide="ignore", invalid="ignore"):
         m["ratio"] = m["v_bkg"] / m["v_clean"]
-        # ABSOLUTE-error propagation, r = b/c  ->  dr = sqrt((eb/c)^2 +
-        # (b*ec/c^2)^2). Unlike the relative form this stays finite when the
-        # numerator is exactly 0 (e.g. zero fake counts in bkg): dr = eb/|c|,
-        # matching compare.py's explicit R==0 handling.
+        # Two INDEPENDENT samples: clean and bkg fractions are separate
+        # binomial samples (their numerator/denominator counts never share
+        # an event), so the ratio's uncertainty combines the two SIDES'
+        # intervals - it is not itself a binomial fraction and no
+        # binomial_interval is ever taken on the ratio.
+        #  count metrics: interval propagation of the per-side C-P bounds,
+        #    r in [lo_b/hi_c, hi_b/lo_c]  (independent, positive denominators)
+        #  width (sigma) metrics: Gaussian delta method on the independent
+        #    per-side errors, r +/- sqrt((eb/c)^2 + (b*ec/c^2)^2).
         den = m["v_clean"]
-        m["ratio_err"] = np.sqrt(
-            (m["e_bkg"] / den) ** 2
-            + (m["v_bkg"] * m["e_clean"] / den ** 2) ** 2)
+        if count_cols is not None:
+            hi_c = m["v_hi_clean"].where(m["v_hi_clean"] > 0, np.nan)
+            hi_b = m["v_hi_bkg"].where(m["v_hi_bkg"] > 0, np.nan)
+            lo_c = m["v_lo_clean"].where(m["v_lo_clean"] > 0, np.nan)
+            # lower bound uses lo_b (may be 0 -> ratio bound 0); upper bound
+            # needs lo_c > 0 (lo_c == 0 only if k_c == 0, i.e. v_c == 0 ->
+            # the ratio is NaN'd as an undefined denominator below anyway).
+            r_lo_bound = m["v_lo_bkg"] / hi_c
+            r_hi_bound = hi_b / lo_c
+            m["ratio_err_low"] = (m["ratio"] - r_lo_bound).clip(lower=0.0)
+            m["ratio_err_up"] = (r_hi_bound - m["ratio"]).clip(lower=0.0)
+            m["ratio_err"] = m[["ratio_err_low", "ratio_err_up"]].max(axis=1)
+            m = m.drop(columns=[c for c in ("v_lo_bkg", "v_hi_bkg",
+                                            "v_lo_clean", "v_hi_clean")
+                               if c in m.columns])
+        else:
+            m["ratio_err"] = np.sqrt(
+                (m["e_bkg"] / den) ** 2
+                + (m["v_bkg"] * m["e_clean"] / den ** 2) ** 2)
+            m["ratio_err_low"] = m["ratio_err_up"] = m["ratio_err"]
     # Undefined denominator (v_clean == 0, e.g. a fake-rate bin with zero
     # clean fakes but >0 background fakes): IEEE would report +/-inf, but an
     # infinite ratio is not a measurement - NaN it, like compare.py's
@@ -560,7 +598,8 @@ def bkg_over_clean_ratio(
     m.loc[bad, ["ratio", "ratio_err"]] = np.nan
     m["insufficient_stats"] = ((m["n_clean"] < config.MIN_ENTRIES_PER_BIN)
                                | (m["n_bkg"] < config.MIN_ENTRIES_PER_BIN))
-    return m[["species_group", "p_bin_center", "ratio", "ratio_err", "insufficient_stats"]]
+    return m[["species_group", "p_bin_center", "ratio", "ratio_err",
+              "ratio_err_low", "ratio_err_up", "insufficient_stats"]]
 
 
 def plot_bkg_over_clean_ratio(
