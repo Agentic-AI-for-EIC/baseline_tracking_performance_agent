@@ -231,7 +231,7 @@ def aggregate_eta_species(
         ``(numerator, denominator)`` count columns to sum within each
         (species group, eta region, p bin), e.g. ``("n_in_acceptance",
         "n_generated")``. The value becomes numerator/denominator with a
-        Wilson error. If None (resolution sigmas), the value is the
+        TEfficiency (Clopper-Pearson) error. If None (resolution sigmas), the value is the
         n_matched-weighted mean over the group; the error propagates
         the members' sigma_err as sqrt(sum (N_i e_i)^2)/sum N_i
         (carries the bootstrap tail inflation), falling back to
@@ -258,7 +258,10 @@ def aggregate_eta_species(
         if work.empty:
             return pd.DataFrame(
                 columns=["species_group", "eta_region", "p_bin_center",
-                         value_col, err_col or "err", "n", "insufficient_stats"])
+                         value_col, err_col or "err",
+                         (err_col or "err") + "_low",
+                         (err_col or "err") + "_up",
+                         "n", "insufficient_stats"])
     if eta_window is not None:
         # Narrower-than-region slice (e.g. |eta| < 1.0 inside the barrel):
         # keep bins whose centre falls in [lo, hi]. Composes with the region
@@ -268,7 +271,10 @@ def aggregate_eta_species(
         if work.empty:
             return pd.DataFrame(
                 columns=["species_group", "eta_region", "p_bin_center",
-                         value_col, err_col or "err", "n", "insufficient_stats"])
+                         value_col, err_col or "err",
+                         (err_col or "err") + "_low",
+                         (err_col or "err") + "_up",
+                         "n", "insufficient_stats"])
     group_keys = ["species_group", "eta_region", "p_bin_center"]
     rows = []
     for keys, sub in work.groupby(group_keys, observed=True):
@@ -296,6 +302,10 @@ def aggregate_eta_species(
                 row[value_col] = k / n_total if n_total > 0 else np.nan
             if err_col:
                 row[err_col] = float(binning.binomial_error(k, n_total))
+                _lo, _hi = binning.binomial_interval(k, n_total)
+                if n_total > 0 and np.isfinite(row[value_col]):
+                    row[err_col + "_low"] = float(row[value_col] - _lo)
+                    row[err_col + "_up"] = float(_hi - row[value_col])
         else:
             vals = sub[value_col].to_numpy(dtype=float)
             errs = (sub[err_col].to_numpy(dtype=float) if err_col and err_col in sub.columns
@@ -384,7 +394,10 @@ def aggregate_species_eta_bin(
     if sub.empty:
         return pd.DataFrame(
             columns=["species_group", "p_bin_center",
-                     value_col, err_col or "err", "n", "insufficient_stats"])
+                     value_col, err_col or "err",
+                         (err_col or "err") + "_low",
+                         (err_col or "err") + "_up",
+                         "n", "insufficient_stats"])
     out = aggregate_eta_species(sub, value_col, err_col, count_cols=count_cols,
                                 eta_region_filter=None)
     return out.drop(columns=["eta_region"])
@@ -401,7 +414,7 @@ def bkg_over_clean_ratio(
 
     Each side is pooled over the selected eta bins into one value per
     (species group, p bin): count-based metrics sum ``count_cols``
-    numerator/denominator (Wilson per-side error); a width/σ metric with
+    numerator/denominator (TEfficiency C-P per-side half-span); a width/σ metric with
     ``count_cols=None`` pools n_matched-weighted (error propagated from
     members' sigma_err), the
     same estimator as :func:`aggregate_eta_species`. Then
@@ -725,7 +738,15 @@ def plot_metric_vs_p(
             sub = sub.sort_values(x_col)
             if sub.empty:
                 continue
-            yerr = sub[err_col] if err_col else None
+            if err_col and (f"{err_col}_low" in plot_df.columns
+                            and f"{err_col}_up" in plot_df.columns):
+                # TEfficiency (Clopper-Pearson) intervals are asymmetric
+                # near 0/100 %: plot the true two-sided bars.
+                yerr = np.vstack([
+                    sub[f"{err_col}_low"].to_numpy(dtype=float),
+                    sub[f"{err_col}_up"].to_numpy(dtype=float)])
+            else:
+                yerr = sub[err_col] if err_col else None
             color = group_color if group_color is not None else (
                 color_map[group] if color_map is not None else None
             )

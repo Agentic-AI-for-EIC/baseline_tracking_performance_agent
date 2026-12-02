@@ -100,6 +100,10 @@ def compute_acceptance(
     result["acceptance_err"] = binning.binomial_error(
         result["n_in_acceptance"], result["n_generated"]
     )
+    _lo, _hi = binning.binomial_interval(
+        result["n_in_acceptance"], result["n_generated"])
+    result["acceptance_err_low"] = result["acceptance"] - _lo
+    result["acceptance_err_up"] = _hi - result["acceptance"]
     result["insufficient_stats"] = result["n_generated"] < config.MIN_ENTRIES_PER_BIN
     result.attrs["skipped_files"] = sorted(shared.get("skipped", []))
     result.attrs["run_params"] = {"min_hits": min_hits,

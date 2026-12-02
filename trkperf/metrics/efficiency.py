@@ -141,7 +141,7 @@ def compute_efficiency(
     `chunk_files` bounds peak memory by processing the file list in
     consecutive groups of at most that many files (0/None = one pass, the
     historical behaviour). Counts are additive, so per-chunk count tables are
-    summed and ratios/Wilson errors/the statistics floor are computed exactly
+    summed and ratios/TEfficiency C-P errors/the statistics floor are computed exactly
     once on the merged counts - the result is bit-identical to a single pass.
     `file_id` is positional within each chunk's list, which is safe because
     every truth<->reco join happens inside a chunk, never across chunks. The
@@ -205,6 +205,17 @@ def compute_efficiency(
     result["efficiency_within_acceptance_err"] = binning.binomial_error(
         result["n_matched_in_acceptance"], result["n_in_acceptance"]
     )
+
+    # Asymmetric TEfficiency (Clopper-Pearson) half-widths: identical in the
+    # bulk, single-sided at the edges (err_low = 0 at eff = 0, err_up = 0 at
+    # eff = 1) instead of the symmetric max() width alone.
+    for _v, _num, _den in (
+            ("efficiency_absolute", result["n_matched"], result["n_truth"]),
+            ("efficiency_within_acceptance",
+             result["n_matched_in_acceptance"], result["n_in_acceptance"])):
+        _lo, _hi = binning.binomial_interval(_num, _den)
+        result[f"{_v}_err_low"] = result[_v] - _lo
+        result[f"{_v}_err_up"] = _hi - result[_v]
 
     # Per-COLUMN statistics floors: each efficiency is gated by its OWN
     # denominator. The row-level insufficient_stats keeps the within-

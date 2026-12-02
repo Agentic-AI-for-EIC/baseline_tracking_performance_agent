@@ -241,8 +241,12 @@ any PID number.
   deviance G^2 ~ chi2_{nbins-npar} (res.Chi2() under "L" is -2 ln L).
 - Efficiency: report both within-acceptance (matched / in-acceptance truth)
   and absolute (matched / all generated truth); a match additionally
-  requires the reco track to pass the 4/3 cut above; Wilson score-interval
-  errors (conservative half-width, never zero-width at eff = 1, NaN at n = 0).
+  requires the reco track to pass the 4/3 cut above; TEfficiency
+  Clopper-Pearson 95%-CL errors - asymmetric (`*_err_low`/`*_err_up`,
+  plotted as true two-sided bars) with `*_err` = the conservative
+  half-span max(p-lo, hi-p) for symmetric consumers (compare, ratio
+  propagation); never zero-width at eff = 1, exact 0/1 at the edges, NaN
+  at n = 0.
   Each column carries its own floor (`insufficient_stats_absolute` on
   n_truth, `insufficient_stats_within_acceptance` on n_in_acceptance); the
   row-level `insufficient_stats` is the within-acceptance one.
@@ -251,8 +255,9 @@ any PID number.
   track's own (p, eta) — not species (a fake has no true species). The grain
   is ONE row per track (dominant association), so multi-particle tracks
   cannot double count. Always name the dataset/minQ2 tier(s) used.
-- Error-bar convention: fraction metrics plot the Wilson 95%-CL half-width;
-  resolution plots are 1-sigma. `trkperf plot` labels the y-axis accordingly.
+- Error-bar convention: fraction metrics plot asymmetric TEfficiency
+  (Clopper-Pearson) 95%-CL bars; resolution plots are 1-sigma.
+  `trkperf plot` labels the y-axis accordingly ("95% CL (TEfficiency C-P)").
 - Every metric is run on both Type 1 and Type 2, then compared (ratio and
   difference, per bin, with propagated uncertainty) via `trkperf/compare.py`.
 - On small hosts bound efficiency/resolution peaks with `--chunk-files N`

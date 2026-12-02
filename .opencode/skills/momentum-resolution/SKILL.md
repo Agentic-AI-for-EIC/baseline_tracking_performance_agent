@@ -47,7 +47,8 @@ chi2/ndf is the binned Poisson (Baker-Cousins) deviance G^2 at the ML
 minimum (asymptotically chi2). A failed
 pass-2 core refit makes the bin non-converged - pass 1's tail-contaminated
 width is never reported as a core resolution. Error bars on plots are 1
-sigma (fraction metrics use Wilson 95% CL; y-axes say which).
+sigma (fraction metrics use TEfficiency Clopper-Pearson 95% CL,
+asymmetric; y-axes say which).
 
 The reported sigma is physically bounded to [0, 1] on Delta(p)/p
 (`RESOLUTION_MAX_SIGMA` = 1.0 means 100% resolution). A fit whose sigma pins

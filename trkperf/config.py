@@ -305,6 +305,12 @@ RESOLUTION_FIT_HIST_BINS: int = 100
 #: fraction, which a within-window kurtosis correction cannot see.
 #: 0 disables the bootstrap (pure analytic bound).
 RESOLUTION_FIT_BOOTSTRAP: int = 40
+
+#: Confidence level for the binomial fraction errors (acceptance,
+#: efficiency, fake rate, confusion). Interval method: TEfficiency's
+#: Clopper-Pearson ("C") central Beta interval - asymmetric near 0 and 1,
+#: never zero-width at k=0 or k=n (exact at the far edge by construction).
+BINOMIAL_CL: float = 0.95
 RESOLUTION_FIT_CORE_SIGMA: float = 3.0  # refit window = +/- N * first-pass sigma
 # Physical upper bound on the reported resolution: sigma on
 # Delta(p)/p = (p_reco - p_truth) / p_truth. A width of 1.0 means a 100%

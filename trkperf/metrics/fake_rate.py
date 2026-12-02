@@ -100,6 +100,9 @@ def compute_fake_rate(
     with np.errstate(divide="ignore", invalid="ignore"):
         result["fake_rate"] = result["n_fake"] / result["n_tracks"]
     result["fake_rate_err"] = binning.binomial_error(result["n_fake"], result["n_tracks"])
+    _lo, _hi = binning.binomial_interval(result["n_fake"], result["n_tracks"])
+    result["fake_rate_err_low"] = result["fake_rate"] - _lo
+    result["fake_rate_err_up"] = _hi - result["fake_rate"]
     result["insufficient_stats"] = result["n_tracks"] < config.MIN_ENTRIES_PER_BIN
     result.attrs["skipped_files"] = sorted(shared.get("skipped", []))
     result.attrs["run_params"] = {

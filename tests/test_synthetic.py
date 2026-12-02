@@ -62,10 +62,37 @@ class TestBinomialError(unittest.TestCase):
         err = binning.binomial_error(0, 0)
         self.assertTrue(np.isnan(float(err)))
 
-    def test_matches_wilson_score_interval(self):
-        # Wilson 95 % for 50/100: center 0.5, half-width 0.09617.
-        err = binning.binomial_error(50, 100)
-        self.assertAlmostEqual(float(err), 0.09617, places=4)
+    def test_te_efficiency_clopper_pearson_by_definition(self):
+        # CP identity: at lo the upper-tail P(X>=k)=alpha/2, at hi the
+        # lower-tail P(X<=k)=alpha/2 (exact binomial sums, no scipy).
+        import math
+        for k, n in [(1, 10), (3, 7), (37, 182), (5, 10)]:
+            lo, hi = binning.binomial_interval(k, n, cl=0.95)
+            p_hi = sum(math.comb(n, i) * hi ** i * (1 - hi) ** (n - i)
+                       for i in range(k + 1))
+            p_lo = sum(math.comb(n, i) * lo ** i * (1 - lo) ** (n - i)
+                       for i in range(k, n + 1))
+            self.assertAlmostEqual(p_hi, 0.025, places=4)
+            self.assertAlmostEqual(p_lo, 0.025, places=4)
+
+    def test_asymmetric_at_the_edges(self):
+        lo, hi = binning.binomial_interval(0, 100)
+        self.assertEqual(lo, 0.0)            # exact edge
+        self.assertAlmostEqual(hi, 0.0362, places=4)   # 1-0.025^(1/100), not 0
+        lo2, hi2 = binning.binomial_interval(100, 100)
+        self.assertEqual(hi2, 1.0)
+        self.assertAlmostEqual(lo2, 0.9638, places=4)
+        # widths are one-sided at the edges
+        self.assertEqual(float(0.0 - lo), 0.0)
+        self.assertAlmostEqual(
+            float(binning.binomial_error(0, 100)), 0.0362, places=4)
+
+    def test_error_is_the_conservative_half_span(self):
+        for k, n in [(0, 10), (50, 100), (99, 100), (3, 7)]:
+            lo, hi = binning.binomial_interval(k, n)
+            p = k / n
+            self.assertAlmostEqual(float(binning.binomial_error(k, n)),
+                                   max(p - lo, hi - p), places=12)
 
     def test_perfect_and_empty_rates_still_have_width(self):
         # The normal approximation returns exactly 0 at k=0 and k=n - the

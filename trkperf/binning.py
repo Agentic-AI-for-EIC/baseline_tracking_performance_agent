@@ -456,26 +456,75 @@ def fit_gaussian_core(
     )
 
 
-def binomial_error(k: np.ndarray | int, n: np.ndarray | int) -> np.ndarray:
-    """Wilson score-interval uncertainty on a ratio k/n (95 % CL).
+def _wilson_pair(k_i: float, n_i: float, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval - closed-form fallback when PyROOT is absent."""
+    denom = 1.0 + z * z / n_i
+    center = (k_i / n_i + z * z / (2.0 * n_i)) / denom
+    half = z * np.sqrt((k_i / n_i) * (1 - k_i / n_i) / n_i
+                       + z * z / (4.0 * n_i * n_i)) / denom
+    return float(np.clip(center - half, 0.0, 1.0)), float(np.clip(center + half, 0.0, 1.0))
 
-    Used for acceptance/efficiency/fake-rate errors. A single conservative
-    width ``max(value - lo, hi - value)`` is reported so the ``*_err`` column
-    convention (and compare.py's symmetric propagation) keeps working; unlike
-    the normal approximation this never collapses to zero at k=0 or k=n -
-    exactly the most-quoted bins (efficiency ~1, fake rate ~0). NaN where
-    n == 0. Closed form on purpose: this module must work without scipy.
+
+def _beta_quantile_fn():
+    """ROOT.Math.beta_quantile - the function TEfficiency's Clopper-Pearson
+    ("C") branch uses; None if PyROOT unavailable (Wilson fallback)."""
+    try:
+        import ROOT  # noqa: PLC0415 - lazy, keeps fractions usable without PyROOT
+        return ROOT.Math.beta_quantile
+    except Exception:
+        return None
+
+
+def binomial_interval(k: np.ndarray | int, n: np.ndarray | int,
+                      cl: float | None = None) -> tuple:
+    """TEfficiency (Clopper-Pearson) binomial interval for k/n.
+
+    Exactly TEfficiency's "C" option: lo = beta_quantile((1-cl)/2; k, n-k+1)
+    (0 at k=0), hi = beta_quantile(1-(1-cl)/2; k+1, n-k) (1 at k=n) - the
+    construction makes BOTH binomial tails equal (1-cl)/2, verified in the
+    test suite against exact tail sums. Asymmetric near the edges, never
+    zero-width at k=0 or k=n (exactly the most-quoted bins: efficiency ~1,
+    fake rate ~0). NaN where n == 0; cl defaults to config.BINOMIAL_CL.
+    Falls back to the Wilson score interval where PyROOT is unavailable
+    (closed form kept for that fallback only - this project's sanctioned
+    beta quantile is ROOT's).
     """
+    if cl is None:
+        cl = config.BINOMIAL_CL
     k = np.asarray(k, dtype=float)
     n = np.asarray(n, dtype=float)
     kk, nn = np.broadcast_arrays(k, n)
-    safe_n = np.where(nn > 0, nn, 1.0)
-    z = 1.96
+    lo = np.full(nn.shape, np.nan)
+    hi = np.full(nn.shape, np.nan)
+    a = (1.0 - cl) / 2.0
+    bq = _beta_quantile_fn()
+    flat_k, flat_n = kk.ravel(), nn.ravel()
+    flat_lo, flat_hi = lo.ravel(), hi.ravel()
+    for i in range(flat_k.size):
+        n_i, k_i = float(flat_n[i]), float(flat_k[i])
+        if not (n_i > 0) or not np.isfinite(k_i):
+            continue
+        k_i = min(max(k_i, 0.0), n_i)
+        if bq is None:
+            flat_lo[i], flat_hi[i] = _wilson_pair(k_i, n_i)
+        else:
+            flat_lo[i] = 0.0 if k_i <= 0 else float(bq(a, k_i, n_i - k_i + 1))
+            flat_hi[i] = 1.0 if k_i >= n_i else float(bq(1.0 - a, k_i + 1.0, n_i - k_i))
+    return lo, hi
+
+
+def binomial_error(k: np.ndarray | int, n: np.ndarray | int) -> np.ndarray:
+    """Conservative symmetric width of binomial_interval: max(value - lo,
+    hi - value), the 95 % CL TEfficiency (Clopper-Pearson) half-span.
+
+    Kept as the ``*_err`` convention for consumers that propagate a single
+    symmetric number (compare.py, the ratio figures' pooled side errors);
+    the metrics also publish the asymmetric pair as ``*_err_low``/
+    ``*_err_up`` for plots. Never zero at k=0 or k=n; NaN where n == 0.
+    """
+    lo, hi = binomial_interval(k, n)
+    k = np.asarray(k, dtype=float)
+    n = np.asarray(n, dtype=float)
     with np.errstate(divide="ignore", invalid="ignore"):
-        denom = 1.0 + z * z / safe_n
-        p = np.where(nn > 0, kk / safe_n, np.nan)
-        center = (p + z * z / (2.0 * safe_n)) / denom
-        half = z * np.sqrt(p * (1.0 - p) / safe_n + z * z / (4.0 * safe_n**2)) / denom
-    lo = np.clip(center - half, 0.0, 1.0)
-    hi = np.clip(center + half, 0.0, 1.0)
-    return np.where(nn > 0, np.maximum(p - lo, hi - p), np.nan)
+        p = np.where(n > 0, np.clip(k / n, 0.0, 1.0), np.nan)
+    return np.where(n > 0, np.maximum(p - lo, hi - p), np.nan)
