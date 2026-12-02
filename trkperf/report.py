@@ -306,6 +306,9 @@ def aggregate_eta_species(
                 if n_total > 0 and np.isfinite(row[value_col]):
                     row[err_col + "_low"] = float(row[value_col] - _lo)
                     row[err_col + "_up"] = float(_hi - row[value_col])
+                else:
+                    row[err_col + "_low"] = np.nan
+                    row[err_col + "_up"] = np.nan
         else:
             vals = sub[value_col].to_numpy(dtype=float)
             errs = (sub[err_col].to_numpy(dtype=float) if err_col and err_col in sub.columns
@@ -421,8 +424,9 @@ def bkg_over_clean_ratio(
     ``ratio = v_bkg / v_clean``. clean and bkg are INDEPENDENT samples, so the
     ratio's band combines the two SIDES' own intervals - count metrics
     propagate their per-side Clopper-Pearson endpoints through
-    Newcombe/MOVER-R (log-scale recovery ``R*exp(+/-sqrt(V_b+V_c))``;
-    zero numerator -> ``[0, hi_b/lo_c]``); sigma metrics use the Gaussian
+    Newcombe/MOVER-R directional (Fieller closed form) combination of the
+    per-side Clopper-Pearson endpoints; zero numerator ->
+    ``[0, hi_b/sqrt(lo_c(2v_c-lo_c))]``); sigma metrics use the Gaussian
     delta method (finite even when the numerator is exactly 0). The ratio
     is never treated as a binomial fraction itself. A cell is
     flagged insufficient when
@@ -574,8 +578,8 @@ def bkg_over_clean_ratio(
         if count_cols is not None:
             # Newcombe/MOVER-R band for the ratio of two INDEPENDENT
             # binomial fractions, from each side's own C-P endpoints
-            # (binning.ratio_interval_mover): log-scale recovery
-            # R*exp(+/-sqrt(V_b + V_c)); k_b = 0 -> [0, hi_b/lo_c].
+            # (binning.ratio_interval_mover): directional quadratic roots
+            # pairing (-b,+c) for the lower and (+b,-c) for the upper limit.
             _r, _rl, _ru = binning.ratio_interval_mover(
                 m["v_bkg"], m.get("v_lo_bkg"), m.get("v_hi_bkg"),
                 m["v_clean"], m.get("v_lo_clean"), m.get("v_hi_clean"))
@@ -596,7 +600,7 @@ def bkg_over_clean_ratio(
     # infinite ratio is not a measurement - NaN it, like compare.py's
     # _safe_divide. (NaN rows are dropped by the plot's insufficiency mask.)
     bad = ~(np.isfinite(den) & (den != 0))
-    m.loc[bad, ["ratio", "ratio_err"]] = np.nan
+    m.loc[bad, ["ratio", "ratio_err", "ratio_err_low", "ratio_err_up"]] = np.nan
     m["insufficient_stats"] = ((m["n_clean"] < config.MIN_ENTRIES_PER_BIN)
                                | (m["n_bkg"] < config.MIN_ENTRIES_PER_BIN))
     return m[["species_group", "p_bin_center", "ratio", "ratio_err",
@@ -811,7 +815,10 @@ def plot_metric_vs_p(
     ax.set_xlabel("p [GeV]")
     _lbl = y_label or value_col
     if cl_hint:
-        _lbl = f"{_lbl}  [{cl_hint}]"
+        if len(_lbl) + len(cl_hint) > 52:
+            _lbl = f"{_lbl}\n[{cl_hint}]"   # wrap: long hints clipped the axis title
+        else:
+            _lbl = f"{_lbl}  [{cl_hint}]"
     ax.set_ylabel(_lbl)
     if title:
         ax.set_title(title)

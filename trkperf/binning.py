@@ -456,8 +456,9 @@ def fit_gaussian_core(
     )
 
 
-def _wilson_pair(k_i: float, n_i: float, z: float = 1.96) -> tuple[float, float]:
+def _wilson_pair(k_i: float, n_i: float, cl: float = 0.95) -> tuple[float, float]:
     """Wilson score interval - closed-form fallback when PyROOT is absent."""
+    z = {0.95: 1.96, 0.90: 1.645, 0.99: 2.576}.get(round(cl, 2), 1.96)
     denom = 1.0 + z * z / n_i
     center = (k_i / n_i + z * z / (2.0 * n_i)) / denom
     half = z * np.sqrt((k_i / n_i) * (1 - k_i / n_i) / n_i
@@ -506,72 +507,80 @@ def binomial_interval(k: np.ndarray | int, n: np.ndarray | int,
             continue
         k_i = min(max(k_i, 0.0), n_i)
         if bq is None:
-            flat_lo[i], flat_hi[i] = _wilson_pair(k_i, n_i)
+            flat_lo[i], flat_hi[i] = _wilson_pair(k_i, n_i, cl)
         else:
             flat_lo[i] = 0.0 if k_i <= 0 else float(bq(a, k_i, n_i - k_i + 1))
             flat_hi[i] = 1.0 if k_i >= n_i else float(bq(1.0 - a, k_i + 1.0, n_i - k_i))
+    # endpoints must bracket the POINT ESTIMATE k/n exactly (kills the
+    # ~1e-17 float noise that made err_low negative at k = 0 in the
+    # fallback path)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pv = np.where(nn > 0, kk / nn, np.nan)
+    lo = np.minimum(lo, pv)
+    hi = np.maximum(hi, pv)
     return lo, hi
 
 
-def _mover_log_var(v: np.ndarray, lo: np.ndarray, hi: np.ndarray) -> np.ndarray:
-    """MOVER variance of ln(theta) recovered from the component's own CI.
-
-    Newcombe's log-scale recovery: Var(ln theta) ~ ln(theta/lo) * ln(hi/theta)
-    - the product of the two log distances, which stays finite even when the
-    component interval is wildly asymmetric (far better behaved near the
-    edges than (sigma/theta)^2). At the theta = 1 edge the product form
-    vanishes (ln(hi/theta) = 0) and would claim zero variance, so there the
-    symmetric half-width ((ln hi - ln lo)/2)^2 is used instead. NaN wherever
-    the component itself is not in (0, 1].
-    """
+def _mover_sq(v, lim):
+    """(z*sigma)^2 recovered for ONE direction from a component CI endpoint:
+    if lim = v -+ d is a normal-approximation limit at signed distance d,
+    then v^2 - d^2 = lim*(2v - lim). Works for any real v (not only
+    fractions); <= 0 when the recovered interval reaches past 0."""
     v = np.asarray(v, dtype=float)
-    lo = np.asarray(lo, dtype=float)
-    hi = np.asarray(hi, dtype=float)
-    interior = (v > 0) & (lo > 0) & (hi > 0) & (v < 1)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        prod = np.log(v / np.where(lo > 0, lo, np.nan)) * np.log(np.where(hi > 0, hi, np.nan) / v)
-        sym = ((np.log(np.where(hi > 0, hi, np.nan))
-                - np.log(np.where(lo > 0, lo, np.nan))) / 2.0) ** 2
-    out = np.where(v < 1, prod, sym)          # theta==1 -> symmetric form
-    return np.where(interior | (v == 1.0), out, np.nan)
+    lim = np.asarray(lim, dtype=float)
+    return lim * (2.0 * v - lim)
 
 
 def ratio_interval_mover(v_b, lo_b, hi_b, v_c, lo_c, hi_c) -> tuple:
-    """Newcombe/MOVER-R confidence band for the ratio R = theta_b/theta_c of
-    two INDEPENDENT quantities from their separate CI endpoints.
+    """Newcombe/MOVER-R (Fieller closed form) band for R = theta_b/theta_c
+    of two INDEPENDENT quantities, from each side's own CI endpoints.
 
-    The ratio of two independent samples is itself no binomial fraction: the
-    band combines the two components' log-scale variances recovered from
-    their own intervals (Newcombe 2010; MOVER-R):
-        R_low = R * exp(-sqrt(V_b + V_c)),  R_up = R * exp(+sqrt(V_b + V_c)).
-    Zero counts:
-      * theta_b == 0 (e.g. the zero-fake-rate bins): log MOVER degenerates;
-        the band is [0, hi_b / lo_c] - touches zero from below, one-sided
-        upper limit above (lo_c > 0 whenever theta_c > 0).
-      * theta_c == 0 or any endpoint undefined -> (nan, nan) (an undefined
-        denominator is not a measurement; callers NaN the ratio anyway).
-    Assumes lo <= v <= hi, all in [0, 1] (binomial fractions); conservative
-    like the Clopper-Pearson components it is built from.
+    DIRECTIONAL recovery (Zou & Donner 2008; Newcombe 2010): the lower limit
+    pairs (-b, +c) and the upper limit pairs (+b, -c) - two separate
+    quadratic roots, so the band is genuinely asymmetric and never forces
+    up > low:
+        R_L = S(lo_b) / (A + sqrt(A^2 - S(lo_b)*S(hi_c)))
+        R_U = (A + sqrt(A^2 - S(hi_b)*S(lo_c))) / S(lo_c)
+    with A = v_b*v_c and S(x) = x*(2v - x) = v^2 - (v-x)^2 the squared
+    signed z*sigma recovered from that side's endpoint.
+
+    Edge behaviour falls out of the closed form - no log(), no [0,1]
+    assumption (compare.py may call this for any paired metric):
+      * v_b == 0 (k_b = 0, e.g. clean zero fake counts): S(lo_b) = 0 ->
+        R_L = 0 exactly, R_U = hi_b / sqrt(S(lo_c)) - tighter than the
+        Cartesian hi_b/lo_c and it widens correctly as the denominator
+        interval approaches 0.
+      * S(lo_c) <= 0 (denominator CI touches/crosses 0, e.g. k_c = 0):
+        Fieller-unbounded -> (nan, nan), matching the NaN-not-inf
+        convention.
+      * negative discriminants (float noise only) clamp to 0.
+    Conservative like the Clopper-Pearson endpoints it is built from
+    (MC-verified: ~98 % coverage; a non-directional scalar variant
+    under-covered at 90.9 % near p ~ 1).
     """
     v_b = np.asarray(v_b, dtype=float)
     v_c = np.asarray(v_c, dtype=float)
+    lo_b = np.asarray(lo_b, dtype=float)
+    hi_b = np.asarray(hi_b, dtype=float)
+    lo_c = np.asarray(lo_c, dtype=float)
+    hi_c = np.asarray(hi_c, dtype=float)
+    A = v_b * v_c
+    S_lo_b, S_hi_b = _mover_sq(v_b, lo_b), _mover_sq(v_b, hi_b)
+    S_lo_c, S_hi_c = _mover_sq(v_c, lo_c), _mover_sq(v_c, hi_c)
     with np.errstate(divide="ignore", invalid="ignore"):
+        disc_lo = np.maximum(A * A - S_lo_b * S_hi_c, 0.0)
+        disc_up = np.maximum(A * A - S_hi_b * S_lo_c, 0.0)
+        den_lo = A + np.sqrt(disc_lo)
+        # rationalized lower root (numerically stable for S_lo_b > 0); the
+        # plain quadratic root handles its 0/0 degeneration at v_b = lo_b = 0
+        # (zero numerator: R_L = 0 exactly).
+        r_low = np.where(den_lo > 0, S_lo_b / np.where(den_lo > 0, den_lo, 1.0),
+                         (A - np.sqrt(disc_lo)) / np.where(S_hi_c > 0, S_hi_c, np.nan))
+        r_up = (A + np.sqrt(disc_up)) / S_lo_c
         ratio = v_b / v_c
-        V = (_mover_log_var(v_b, lo_b, hi_b)
-             + _mover_log_var(v_c, lo_c, hi_c))
-        s_ln = np.sqrt(V)
-        r_low = ratio * np.exp(-s_ln)
-        r_up = ratio * np.exp(s_ln)
-        zero_num = (v_b == 0) & (v_c > 0)
-        r_low = np.where(zero_num, 0.0, r_low)
-        lo_c_a = np.asarray(lo_c, dtype=float)
-        r_up = np.where(zero_num,
-                        np.asarray(hi_b, dtype=float) / np.where(lo_c_a > 0, lo_c_a, np.nan),
-                        r_up)
-    invalid = ~((v_c > 0) & np.isfinite(ratio))
-    r_low = np.where(invalid, np.nan, r_low)
-    r_up = np.where(invalid, np.nan, r_up)
-    return ratio, r_low, np.clip(r_up, 0.0, None)
+    bad = (S_lo_c <= 0) | ~np.isfinite(r_low) | ~np.isfinite(r_up)
+    return (np.where(bad, np.nan, ratio),
+            np.where(bad, np.nan, r_low), np.where(bad, np.nan, r_up))
 
 
 def binomial_error(k: np.ndarray | int, n: np.ndarray | int) -> np.ndarray:

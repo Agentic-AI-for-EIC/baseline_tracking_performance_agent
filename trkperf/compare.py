@@ -145,9 +145,9 @@ def compare_metric(
         merged[f"{value_col}_ratio_bkg_over_clean_err"] = ratio_err
         # Asymmetric band when the per-side tables carry the C-P half
         # widths (metrics publish *_err_low/_up): clean and bkg are
-        # INDEPENDENT samples, so the ratio bounds come from combining
-        # the two sides' own intervals - (vb-el_b)/(vc+eu_c) <= r <=
-        # (vb+eu_b)/(vc-el_c) - never from a binomial fit to the ratio.
+        # INDEPENDENT samples; binning.ratio_interval_mover applies the
+        # directional Newcombe/MOVER-R (Fieller closed form) combination
+        # of the two sides' intervals - never a binomial fit to the ratio.
         elc = f"{err_col}_low_clean"
         if elc in merged.columns and f"{err_col}_up_clean" in merged.columns \
            and f"{err_col}_low_bkg" in merged.columns:
@@ -158,9 +158,16 @@ def compare_metric(
             _r0, _rl, _ru = binning.ratio_interval_mover(
                 bkg_val, bkg_val - el_b, bkg_val + eu_b,
                 clean_val, clean_val - el_c, clean_val + eu_c)
+            _el = np.clip(_r0 - _rl, 0.0, None)
+            _eu = np.clip(_ru - _r0, 0.0, None)
             merged[f"{value_col}_ratio_bkg_over_clean"] = _r0
-            merged[f"{value_col}_ratio_bkg_over_clean_err_low"] = np.clip(_r0 - _rl, 0.0, None)
-            merged[f"{value_col}_ratio_bkg_over_clean_err_up"] = np.clip(_ru - _r0, 0.0, None)
+            merged[f"{value_col}_ratio_bkg_over_clean_err_low"] = _el
+            merged[f"{value_col}_ratio_bkg_over_clean_err_up"] = _eu
+            merged[f"{value_col}_ratio_bkg_over_clean_err"] = np.fmax(_el, _eu)
+            # directional diff band too (d = b - c): (-b, +c) for the lower
+            # half-width, (+b, -c) for the upper.
+            merged[f"{value_col}_diff_bkg_minus_clean_err_low"] = np.hypot(el_b, eu_c)
+            merged[f"{value_col}_diff_bkg_minus_clean_err_up"] = np.hypot(eu_b, el_c)
         merged[f"{value_col}_diff_bkg_minus_clean"] = diff
         merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
 

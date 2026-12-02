@@ -248,10 +248,11 @@ any PID number.
   eff = 1, exact 0/1 at the edges, NaN at n = 0. The bkg/clean RATIO is
   never a binomial fraction: clean and bkg are independent samples, so
   ratio figures and compare tables combine the two sides' own intervals
-  via Newcombe/MOVER-R (count metrics: log-scale recovery
-  R*exp(+/-sqrt(V_b+V_c)) from each side's C-P endpoints; zero numerator
-  -> [0, hi_b/lo_c]; sigma metrics: Gaussian delta method of the
-  independent per-side errors).
+  via Newcombe/MOVER-R, directional Fieller closed form (count metrics:
+  quadratic roots pairing (-b,+c) for R_L and (+b,-c) for R_U from each
+  side's C-P endpoints; zero numerator -> [0, hi_b/sqrt(lo_c(2v_c-lo_c))];
+  denominator interval touching 0 -> NaN, never inf; sigma metrics:
+  Gaussian delta method of the independent per-side errors).
   Each column carries its own floor (`insufficient_stats_absolute` on
   n_truth, `insufficient_stats_within_acceptance` on n_in_acceptance); the
   row-level `insufficient_stats` is the within-acceptance one.

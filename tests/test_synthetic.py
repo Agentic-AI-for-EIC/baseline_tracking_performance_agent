@@ -62,6 +62,8 @@ class TestBinomialError(unittest.TestCase):
         err = binning.binomial_error(0, 0)
         self.assertTrue(np.isnan(float(err)))
 
+    @unittest.skipIf(binning._beta_quantile_fn() is None,
+                     "exact CP identity needs PyROOT (fallback is Wilson)")
     def test_te_efficiency_clopper_pearson_by_definition(self):
         # CP identity: at lo the upper-tail P(X>=k)=alpha/2, at hi the
         # lower-tail P(X<=k)=alpha/2 (exact binomial sums, no scipy).
@@ -1699,15 +1701,15 @@ class TestRatioPooling(unittest.TestCase):
                                         count_cols=("n_fake", "n_tracks"))
         self.assertEqual(float(m["ratio"].iloc[0]), 0.0)
         self.assertTrue(np.isfinite(m["ratio_err"].iloc[0]))
-        # Two INDEPENDENT samples: the count branch combines the sides'
-        # C-P intervals, r in [lo_b/hi_c, hi_b/lo_c]. With k_b=0 -> lo_b=0,
-        # so the band touches 0 (err_low == 0) and extends to hi_b/lo_c.
+        # Two INDEPENDENT samples: Newcombe/MOVER-R (Fieller closed form).
+        # k_b = 0 -> R_L = 0 exactly; R_U = hi_b / sqrt(lo_c(2v_c - lo_c)),
+        # the zero-numerator limit of the general root.
         from trkperf import binning
         lo_b, hi_b = binning.binomial_interval(0, 1000)
         lo_c, hi_c = binning.binomial_interval(20, 1000)
         self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]), 0.0, places=12)
         self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
-                               hi_b / lo_c, places=9)
+                               hi_b / np.sqrt(lo_c * (2 * 0.02 - lo_c)), places=9)
 
     def test_two_independent_samples_asymmetric_band(self):
         # Neither side at the edge: band still asymmetric (ratio of
@@ -1726,19 +1728,19 @@ class TestRatioPooling(unittest.TestCase):
         from trkperf import binning
         lo_c, hi_c = binning.binomial_interval(20, 1000)
         lo_b, hi_b = binning.binomial_interval(40, 1000)
-        # Newcombe/MOVER-R: Var(ln R) = ln(b/lo_b)ln(hi_b/b)+ln(c/lo_c)ln(hi_c/c)
-        V = (np.log(0.04 / lo_b) * np.log(hi_b / 0.04)
-             + np.log(0.02 / lo_c) * np.log(hi_c / 0.02))
-        s = np.sqrt(V)
+        # independent re-implementation of the DIRECTIONAL Fieller MOVER-R:
+        A = 0.04 * 0.02
+        Slo_b, Shi_b = lo_b * (2 * 0.04 - lo_b), hi_b * (2 * 0.04 - hi_b)
+        Slo_c, Shi_c = lo_c * (2 * 0.02 - lo_c), hi_c * (2 * 0.02 - hi_c)
+        rl = Slo_b / (A + np.sqrt(A * A - Slo_b * Shi_c))
+        ru = (A + np.sqrt(A * A - Shi_b * Slo_c)) / Slo_c
         self.assertAlmostEqual(float(m["ratio"].iloc[0]), 2.0, places=12)
-        self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]),
-                               2.0 * (1 - np.exp(-s)), places=9)
-        self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
-                               2.0 * (np.exp(s) - 1), places=9)
-        self.assertNotAlmostEqual(float(m["ratio_err_low"].iloc[0]),
-                                  float(m["ratio_err_up"].iloc[0]), places=4)
-        # tighter than the conservative interval-arithmetic bound
+        self.assertAlmostEqual(float(m["ratio_err_low"].iloc[0]), 2.0 - rl, places=9)
+        self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]), ru - 2.0, places=9)
+        self.assertNotAlmostEqual(2.0 - rl, ru - 2.0, places=4)
+        # tighter than the Cartesian box on both sides
         self.assertLess(float(m["ratio_err_up"].iloc[0]), hi_b / lo_c - 2.0)
+        self.assertLess(float(m["ratio_err_low"].iloc[0]), 2.0 - lo_b / hi_c)
 
     def test_ratio_mover_handles_edges(self):
         from trkperf import binning
@@ -1747,7 +1749,7 @@ class TestRatioPooling(unittest.TestCase):
                                   "eta_bin_center": -0.25, "fake_rate": k / n,
                                   "fake_rate_err": 0.001, "n_fake": k,
                                   "n_tracks": n, "insufficient_stats": False}])
-        # k_b == 0: band [0, hi_b/lo_c], no NaN from log(0)
+        # k_b == 0: band [0, hi_b/sqrt(S(lo_c))], no log(0) anywhere
         m = report.bkg_over_clean_ratio(fr(20, 1000), fr(0, 1000),
                                         "fake_rate", "fake_rate_err",
                                         count_cols=("n_fake", "n_tracks"))
@@ -1755,7 +1757,15 @@ class TestRatioPooling(unittest.TestCase):
         lo_b, hi_b = binning.binomial_interval(0, 1000)
         self.assertEqual(float(m["ratio_err_low"].iloc[0]), 0.0)
         self.assertAlmostEqual(float(m["ratio_err_up"].iloc[0]),
-                               hi_b / lo_c, places=9)
+                               hi_b / np.sqrt(lo_c * (2 * 0.02 - lo_c)), places=9)
+        # DIRECTIONAL asymmetry: near theta = 1 the lower band must be the
+        # WIDER one (scalar-variance implementations invert this).
+        r, rl_, ru_ = binning.ratio_interval_mover(0.95, 0.8873, 0.9836,
+                                                   0.98, 0.9645, 0.9903)
+        self.assertGreater(float(r - rl_), float(ru_ - r))
+        # non-fraction inputs allowed (compare.py generality)
+        rr = binning.ratio_interval_mover(2.0, 1.5, 2.6, 0.5, 0.3, 0.75)
+        self.assertTrue(np.all(np.isfinite(rr)))
         # clean at k_c == n_c (v=1): log-variance must stay POSITIVE
         # (symmetric form at the 1 edge), not collapse to zero
         m2 = report.bkg_over_clean_ratio(fr(100, 100), fr(50, 1000),

@@ -82,7 +82,8 @@ _PLOT_SPEC: dict[str, list[tuple]] = {
 
 def _cl_hint(value_col: str) -> str:
     """Which uncertainty convention the plotted error bars use (AGENTS.md):
-    fraction metrics carry the TEfficiency (Clopper-Pearson) 95% CL,, resolution widths
+    fraction metrics carry TEfficiency (Clopper-Pearson) 95% CL errors, resolution
+    widths
     carry 1-sigma Gaussian-core errors."""
     return "1σ" if value_col == "sigma" else "95% CL (TEfficiency C-P)"
 
