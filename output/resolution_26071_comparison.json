@@ -8,7 +8,7 @@
       "min_q2_tier": "1",
       "n_files": 300,
       "max_file_failures": 0,
-      "command": "/local/scratch/a/wxie/eic/baseline_tracking_performance_agent/trkperf/__main__.py resolution --file-list filelists/clean26071_local.txt --dataset-tag clean26071 --min-q2-tier 1 --min-reco-hits 4 --min-reco-si-hits 3 --chunk-files 80 --cache-dir cache/clean26071_files",
+      "command": "/local/scratch/a/wxie/eic/baseline_tracking_performance_agent/trkperf/__main__.py resolution --file-list filelists/clean26071_local.txt --dataset-tag clean26071 --min-q2-tier 1 --min-reco-hits 4 --min-reco-si-hits 3 --max-file-failures 0 --cache-dir cache/clean26071_files --chunk-files 80",
       "weight_threshold": 0.5,
       "species": null,
       "chunk_files": 80,
@@ -17,7 +17,7 @@
       "min_reco_si_hits": 3,
       "n_reco_cut_removed": 24124,
       "skipped_files": [],
-      "written_at_utc": "2026-12-01T22:08:49.261942+00:00"
+      "written_at_utc": "2026-12-02T22:39:05.589602+00:00"
     },
     "bkg_source_meta": {
       "metric": "resolution",
@@ -35,9 +35,9 @@
       "min_reco_si_hits": 3,
       "n_reco_cut_removed": 2871,
       "skipped_files": [],
-      "written_at_utc": "2026-12-01T22:11:14.205586+00:00"
+      "written_at_utc": "2026-12-02T22:55:46.979187+00:00"
     },
-    "written_at_utc": "2026-12-01T22:11:19.136540+00:00"
+    "written_at_utc": "2026-12-02T22:56:14.264432+00:00"
   },
   "data": [
     {
