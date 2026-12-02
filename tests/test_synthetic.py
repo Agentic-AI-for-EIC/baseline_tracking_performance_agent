@@ -77,6 +77,8 @@ class TestBinomialError(unittest.TestCase):
             self.assertAlmostEqual(p_hi, 0.025, places=4)
             self.assertAlmostEqual(p_lo, 0.025, places=4)
 
+    @unittest.skipIf(binning._beta_quantile_fn() is None,
+                     "exact C-P edge values need PyROOT")
     def test_asymmetric_at_the_edges(self):
         lo, hi = binning.binomial_interval(0, 100)
         self.assertEqual(lo, 0.0)            # exact edge
@@ -1766,7 +1768,20 @@ class TestRatioPooling(unittest.TestCase):
         # non-fraction inputs allowed (compare.py generality)
         rr = binning.ratio_interval_mover(2.0, 1.5, 2.6, 0.5, 0.3, 0.75)
         self.assertTrue(np.all(np.isfinite(rr)))
-        # clean at k_c == n_c (v=1): log-variance must stay POSITIVE
+        # audit 6ddbc88c: k_b = 0 with SMALL k_c (hi_c > 2 v_c ->
+        # S(hi_c) < 0) must NOT NaN the valid ratio of 0.
+        fr_c = fr(3, 1000)
+        m4 = report.bkg_over_clean_ratio(fr_c, fr(0, 200), "fake_rate",
+                                         "fake_rate_err",
+                                         count_cols=("n_fake", "n_tracks"))
+        self.assertEqual(float(m4["ratio"].iloc[0]), 0.0)
+        self.assertEqual(float(m4["ratio_err_low"].iloc[0]), 0.0)
+        self.assertTrue(bool(np.isfinite(m4["ratio_err_up"].iloc[0])))
+        # unbounded CI (lo_c == 0 with v_c > 0) keeps the point ratio
+        rr = binning.ratio_interval_mover(0.1, 0.02, 0.2, 0.05, 0.0, 0.15)
+        self.assertAlmostEqual(float(np.asarray(rr[0])), 2.0, places=12)
+        self.assertTrue(bool(np.isnan(np.asarray(rr[1]))))
+        # clean at k_c == n_c (v=1): interval recovery must stay POSITIVE
         # (symmetric form at the 1 edge), not collapse to zero
         m2 = report.bkg_over_clean_ratio(fr(100, 100), fr(50, 1000),
                                          "fake_rate", "fake_rate_err",

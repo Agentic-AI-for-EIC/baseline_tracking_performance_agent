@@ -551,8 +551,10 @@ def ratio_interval_mover(v_b, lo_b, hi_b, v_c, lo_c, hi_c) -> tuple:
         Cartesian hi_b/lo_c and it widens correctly as the denominator
         interval approaches 0.
       * S(lo_c) <= 0 (denominator CI touches/crosses 0, e.g. k_c = 0):
-        Fieller-unbounded -> (nan, nan), matching the NaN-not-inf
-        convention.
+        Fieller-UNBOUNDED interval -> NaN bounds; the ratio POINT stays
+        finite whenever v_c != 0 (an unbounded CI is not a missing value).
+      * k_b = 0 with tiny k_c (1..7 at 95 % CL, where hi_c > 2v_c makes
+        S(hi_c) < 0): exact lower root 0.0, upper root still finite.
       * negative discriminants (float noise only) clamp to 0.
     Conservative like the Clopper-Pearson endpoints it is built from
     (MC-verified: ~98 % coverage; a non-directional scalar variant
@@ -571,16 +573,25 @@ def ratio_interval_mover(v_b, lo_b, hi_b, v_c, lo_c, hi_c) -> tuple:
         disc_lo = np.maximum(A * A - S_lo_b * S_hi_c, 0.0)
         disc_up = np.maximum(A * A - S_hi_b * S_lo_c, 0.0)
         den_lo = A + np.sqrt(disc_lo)
-        # rationalized lower root (numerically stable for S_lo_b > 0); the
-        # plain quadratic root handles its 0/0 degeneration at v_b = lo_b = 0
-        # (zero numerator: R_L = 0 exactly).
-        r_low = np.where(den_lo > 0, S_lo_b / np.where(den_lo > 0, den_lo, 1.0),
-                         (A - np.sqrt(disc_lo)) / np.where(S_hi_c > 0, S_hi_c, np.nan))
+        # S(lo_b) = 0 with v_b >= 0 (CP k_b = 0, or any numerator CI
+        # reaching 0): the quadratic S(hi_c)R^2 - 2AR + 0 = 0 has the EXACT
+        # lower root 0 whatever the sign of S(hi_c) - small k_c (1..7 at
+        # 95 % CL) has hi_c > 2v_c, i.e. S(hi_c) < 0, and dividing by it
+        # would NaN a perfectly valid ratio of 0 (audit 6ddbc88c).
+        r_low = np.where(
+            (v_b >= 0) & (lo_b == 0), 0.0,
+            np.where(den_lo > 0, S_lo_b / np.where(den_lo > 0, den_lo, 1.0),
+                     (A - np.sqrt(disc_lo)) /
+                     np.where(S_hi_c != 0, S_hi_c, np.nan)))
         r_up = (A + np.sqrt(disc_up)) / S_lo_c
         ratio = v_b / v_c
-    bad = (S_lo_c <= 0) | ~np.isfinite(r_low) | ~np.isfinite(r_up)
-    return (np.where(bad, np.nan, ratio),
-            np.where(bad, np.nan, r_low), np.where(bad, np.nan, r_up))
+    # An UNBOUNDED/missing CI must not overwrite a finite point estimate
+    # with NaN (Fieller: denominator interval crossing 0 leaves the ratio
+    # point defined, the interval not).
+    bad_ratio = ~(np.isfinite(ratio))
+    bad_ci = bad_ratio | (S_lo_c <= 0) | ~np.isfinite(r_low) | ~np.isfinite(r_up)
+    return (np.where(bad_ratio, np.nan, ratio),
+            np.where(bad_ci, np.nan, r_low), np.where(bad_ci, np.nan, r_up))
 
 
 def binomial_error(k: np.ndarray | int, n: np.ndarray | int) -> np.ndarray:

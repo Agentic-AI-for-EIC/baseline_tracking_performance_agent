@@ -166,8 +166,11 @@ def compare_metric(
             merged[f"{value_col}_ratio_bkg_over_clean_err"] = np.fmax(_el, _eu)
             # directional diff band too (d = b - c): (-b, +c) for the lower
             # half-width, (+b, -c) for the upper.
-            merged[f"{value_col}_diff_bkg_minus_clean_err_low"] = np.hypot(el_b, eu_c)
-            merged[f"{value_col}_diff_bkg_minus_clean_err_up"] = np.hypot(eu_b, el_c)
+            _dl = np.hypot(el_b, eu_c)
+            _du = np.hypot(eu_b, el_c)
+            merged[f"{value_col}_diff_bkg_minus_clean_err_low"] = _dl
+            merged[f"{value_col}_diff_bkg_minus_clean_err_up"] = _du
+            merged[f"{value_col}_diff_bkg_minus_clean_err"] = np.fmax(_dl, _du)
         merged[f"{value_col}_diff_bkg_minus_clean"] = diff
         merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
 

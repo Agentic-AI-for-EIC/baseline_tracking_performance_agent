@@ -548,7 +548,8 @@ def bkg_over_clean_ratio(
 
     ca, ba = pooled(wc), pooled(wb)
     out_cols = ["species_group", "p_bin_center",
-                "ratio", "ratio_err", "insufficient_stats"]
+                "ratio", "ratio_err", "ratio_err_low", "ratio_err_up",
+                "insufficient_stats"]
     if ca.empty and ba.empty:
         return pd.DataFrame(columns=out_cols)
     # Both sides emit a row per (species_group, p_bin) that appears in the
