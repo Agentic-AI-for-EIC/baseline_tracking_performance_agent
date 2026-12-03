@@ -235,6 +235,38 @@ class TestCompareMetric(unittest.TestCase):
         )
         self.assertFalse(merged["insufficient_stats"].any())
 
+    def test_asymmetric_inputs_keep_err_scalars_equal_max_half_span(self):
+        # audit of 3970a50c: the directional _err columns must be
+        # max(low, up) for BOTH ratio and diff (a stale post-block
+        # assignment once clobbered diff_err with hypot(half-span)).
+        clean = pd.DataFrame({
+            "species": ["pi+"], "p_bin_center": [1.0], "eta_bin_center": [0.0],
+            "acceptance": [0.02], "acceptance_err": [0.02],
+            "acceptance_err_low": [0.001], "acceptance_err_up": [0.03],
+            "insufficient_stats": [False]})
+        bkg = pd.DataFrame({
+            "species": ["pi+"], "p_bin_center": [1.0], "eta_bin_center": [0.0],
+            "acceptance": [0.0], "acceptance_err": [0.6],
+            "acceptance_err_low": [0.0], "acceptance_err_up": [0.9],
+            "insufficient_stats": [False]})
+        with tempfile.TemporaryDirectory() as tmp:
+            cp, bp = Path(tmp) / "c.json", Path(tmp) / "b.json"
+            report.to_json(clean, str(cp))
+            report.to_json(bkg, str(bp))
+            merged = compare.compare_metric(str(cp), str(bp))
+        row = merged.iloc[0]
+        for stem in ("acceptance_ratio_bkg_over_clean",
+                     "acceptance_diff_bkg_minus_clean"):
+            self.assertAlmostEqual(float(row[stem + "_err"]),
+                                   max(row[stem + "_err_low"],
+                                       row[stem + "_err_up"]), places=12,
+                                   msg=stem)
+        # diff band is directional: low pairs (el_b, eu_c), up (eu_b, el_c)
+        self.assertAlmostEqual(float(row["acceptance_diff_bkg_minus_clean_err_low"]),
+                               float(np.hypot(0.0, 0.03)), places=12)
+        self.assertAlmostEqual(float(row["acceptance_diff_bkg_minus_clean_err_up"]),
+                               float(np.hypot(0.9, 0.001)), places=12)
+
     def test_zero_clean_value_gives_nan_ratio_not_a_crash(self):
         clean = pd.DataFrame(
             {

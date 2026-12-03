@@ -143,6 +143,8 @@ def compare_metric(
 
         merged[f"{value_col}_ratio_bkg_over_clean"] = ratio
         merged[f"{value_col}_ratio_bkg_over_clean_err"] = ratio_err
+        merged[f"{value_col}_diff_bkg_minus_clean"] = diff
+        merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
         # Asymmetric band when the per-side tables carry the C-P half
         # widths (metrics publish *_err_low/_up): clean and bkg are
         # INDEPENDENT samples; binning.ratio_interval_mover applies the
@@ -171,8 +173,6 @@ def compare_metric(
             merged[f"{value_col}_diff_bkg_minus_clean_err_low"] = _dl
             merged[f"{value_col}_diff_bkg_minus_clean_err_up"] = _du
             merged[f"{value_col}_diff_bkg_minus_clean_err"] = np.fmax(_dl, _du)
-        merged[f"{value_col}_diff_bkg_minus_clean"] = diff
-        merged[f"{value_col}_diff_bkg_minus_clean_err"] = diff_err
 
     if "insufficient_stats_clean" in merged.columns or "insufficient_stats_bkg" in merged.columns:
         clean_flag = merged.get("insufficient_stats_clean", pd.Series(True, index=merged.index)).fillna(True)
