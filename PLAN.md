@@ -679,3 +679,12 @@ members' sigma_err the same way (median bar inflation x1.65); 16 grouped
 resolution PNGs re-rendered offline; _fit_fast mirrors _fit's Ndf<=0
 degenerate guard; regression tests added for the Simpson intersection,
 member-err propagation and bootstrap determinism/inflation.
+(e) 2026-12-02 audits (82c8418d, 6ddbc88c, 3b175ead) -> PHASE I production:
+fraction errors are TEfficiency Clopper-Pearson (ROOT.Math.beta_quantile;
+asymmetric *_err_low/*_err_up everywhere); bkg/clean ratio bands are the
+DIRECTIONAL Newcombe/MOVER-R Fieller closed form (zero numerator kept as
+ratio 0 with one-sided band; unbounded CI keeps the point estimate);
+compare.py scalar ratio/diff *_err columns = max(low,up) after fixing the
+diff dead store. Full REFRESH=1 sweep (16 tables, 8 comparisons, 110
+figures, parity integer-exact, 0 skipped): point values bit-identical to
+Phase H - only the uncertainty representation changed.
