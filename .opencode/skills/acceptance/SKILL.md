@@ -96,5 +96,13 @@ python -m trkperf acceptance --file data/dataset_small/signal/RECO/*.root \
   mismatch, so the other comparison metrics must be read with that caveat — do
   NOT escalate statistics expecting it to shrink. (For the retired mixed-campaign
   26.02.0-vs-26.07.1 pair it instead signalled campaign/geometry drift.)
+- Low-p acceptance/efficiency divergence is EXPECTED behaviour, not a bug:
+  below ~0.25 GeV truth particles curl and stack many raw hits on few
+  layers (acceptance ~0.9) while the CKF finds almost none (efficiency
+  ~0; nonzero only |eta|<0.5 where pT clears the findability floor). The
+  composite deliverable is efficiency_absolute = acceptance x
+  within-acceptance, which correctly tends to 0 there. Do not "fix" the
+  acceptance rule for this (per-collection counting was measured and
+  rejected - collections are not layers).
 - Always state dataset type(s), campaign, minQ2 tier(s), file counts,
   matching threshold, and the command used.

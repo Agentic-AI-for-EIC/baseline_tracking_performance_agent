@@ -688,3 +688,12 @@ compare.py scalar ratio/diff *_err columns = max(low,up) after fixing the
 diff dead store. Full REFRESH=1 sweep (16 tables, 8 comparisons, 110
 figures, parity integer-exact, 0 skipped): point values bit-identical to
 Phase H - only the uncertainty representation changed.
+(f) 2026-12-03 low-p acceptance question resolved as OPT-A (docs only):
+raw-hit acceptance is hit-availability, not reconstructability; the
+curler inflation at p<~0.25 GeV (median 9 hits over mean ~1 collection)
+is accepted by design because acceptance x efficiency =
+efficiency_absolute - the quantity that matters - already tends to 0
+there (measured 0.000-0.034, nonzero only |eta|<0.5). Per-collection
+floor evaluated (kills ~99 % of good tracks; 3 silicon collections max
+centrally) and declined; cellID layer dedup stays out of scope. No code
+or numbers changed (canonical remains c9364573).

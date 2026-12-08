@@ -214,6 +214,16 @@ any PID number.
   really cross; above that the barrel collections contribute 0; the central
   region includes TOFBarrelHits in its 4-hit total since 2026-11 (TOF counts
   in its own region, never toward the silicon floor).
+  RAW-HIT CAVEAT (decision 2026-12-03): at p <~ 0.25 GeV the acceptance is
+  a hit-AVAILABILITY statement inflated by curlers re-crossing few layers
+  (measured: mean 0.95 collections touched with median 9 raw hits; layer
+  dedup via cellID stays out of scope). It is NOT a reconstructability
+  claim - acceptance ~0.9 vs efficiency ~0 there is EXPECTED, and the
+  physics quantity is `efficiency_absolute` (= acceptance x
+  within-acceptance), which correctly approaches 0 at low p. A per-
+  COLLECTION floor was evaluated and rejected: collections != layers
+  (VTX alone is 3 layers), and >=4 collections kills ~99 % of good
+  high-p tracks.
 - Reco-side mirror (DEFAULT ON since 2026-11, config.RECO_MIN_HITS=4 /
   RECO_MIN_SILICON_HITS=3, `--min-reco-hits/--min-reco-si-hits`, 0 = off):
   a RECONSTRUCTED track must carry >= 4 hits of its OWN region's tracking
