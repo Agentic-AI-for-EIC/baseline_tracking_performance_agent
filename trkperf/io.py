@@ -297,6 +297,27 @@ def file_id_to_path_map(file_paths: list[str]) -> dict[int, str]:
     return dict(enumerate(file_paths))
 
 
+def drop_skipped_files(
+    df: pd.DataFrame, file_paths: list[str], shared_failures: dict | None
+) -> pd.DataFrame:
+    """Drop rows belonging to any file in ``shared_failures['skipped']``.
+
+    An earlier read in a metric run may have succeeded on file ``k`` (e.g.
+    replayed from local cache) before a later read (vertex offsets, reco,
+    associations, or hit counts) failed on file ``k`` and added it to the
+    shared skip list. Filtering ``df`` against the final skip set guarantees
+    every joined table in a metric run covers the exact same set of files.
+    Zero-cost no-op when no files were skipped.
+    """
+    if not shared_failures or not shared_failures.get("skipped") or df.empty:
+        return df
+    skipped_set = set(shared_failures["skipped"])
+    bad_ids = {i for i, p in enumerate(file_paths) if p in skipped_set}
+    if not bad_ids or "file_id" not in df.columns:
+        return df
+    return df[~df["file_id"].isin(bad_ids)].reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # Nested (per-object vector / relation) access.
 #

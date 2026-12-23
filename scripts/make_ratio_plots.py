@@ -63,26 +63,30 @@ CL = {"efficiency": "95% CL (two-sample C-P)", "resolution": "1σ"}
 
 
 def _load(path):
-    df, _ = report.read_json(path)
-    return df
+    df, meta = report.read_json(path)
+    return df, meta
 
 
-def eff_stitched(kind: str, out_dir: str) -> pd.DataFrame:
+def eff_stitched(kind: str, out_dir: str) -> tuple[pd.DataFrame, bool]:
     """Concatenated per-region efficiency rows, each from its OWN rule JSON."""
     frames = []
+    prompt = False
     for rkey, rule in EFF_RULE.items():
         name = f"efficiency{('_' + rule) if rule else ''}_{kind}26071.json"
         path = os.path.join(out_dir, name)
         if not os.path.exists(path):
             raise FileNotFoundError(path)
-        df = _load(path)
+        df, meta = _load(path)
+        prompt = prompt or bool(meta.get("prompt_primary"))
         frames.append(df[df["eta_bin_center"].map(report.eta_region)
                          == REGION_LABEL[rkey]])
-    return pd.concat(frames, ignore_index=True)
+    return pd.concat(frames, ignore_index=True), prompt
 
 
-def _plot_ratio(family, clean_df, bkg_df, values, regions, plots_dir, out_dir):
+def _plot_ratio(family, clean_df, bkg_df, values, regions, plots_dir, out_dir,
+                prompt_primary: bool = False):
     ymin, ymax = YLIM[family]
+    ptag = "  [prompt primary]" if prompt_primary else ""
     n = 0
     for tag, vcol, ecol, ccols, label in values:
         for rkey, _ in regions.items():
@@ -100,7 +104,7 @@ def _plot_ratio(family, clean_df, bkg_df, values, regions, plots_dir, out_dir):
                 count_cols=ccols, eta_region_filter=ef, eta_window=window,
                 ymin=ymin, ymax=ymax, cl_hint=CL[family],
                 title=f"{label}  background/clean vs p "
-                      f"[{rkey.replace('_', ' ')}]",
+                      f"[{rkey.replace('_', ' ')}]{ptag}",
                 y_label=f"{label}  (bkg / clean)")
             print(f"[ratio] wrote {path}")
             n += 1
@@ -116,20 +120,27 @@ def main() -> int:
     os.makedirs(args.plots_dir, exist_ok=True)
     n = 0
     try:
-        ec, eb = eff_stitched("clean", args.out_dir), eff_stitched("bkg", args.out_dir)
+        (ec, pc), (eb, pb) = eff_stitched("clean", args.out_dir), eff_stitched("bkg", args.out_dir)
+        eff_prompt = pc or pb
     except FileNotFoundError as exc:
         print(f"[ratio] SKIP efficiency: missing input {exc}")
         ec = eb = None
+        eff_prompt = False
     if ec is not None:
         n += _plot_ratio("efficiency", ec, eb, EFF_VALUES,
-                         dict(REGION_LABEL, allEta=None), args.plots_dir, args.out_dir)
+                         dict(REGION_LABEL, allEta=None), args.plots_dir, args.out_dir,
+                         prompt_primary=eff_prompt)
     rp, bp = (os.path.join(args.out_dir, f"resolution_{t}26071.json")
               for t in ("clean", "bkg"))
     if os.path.exists(rp) and os.path.exists(bp):
-        n += _plot_ratio("resolution", _load(rp), _load(bp), RES_VALUES,
+        rc_df, rc_m = _load(rp)
+        rb_df, rb_m = _load(bp)
+        res_prompt = bool(rc_m.get("prompt_primary") or rb_m.get("prompt_primary"))
+        n += _plot_ratio("resolution", rc_df, rb_df, RES_VALUES,
                          {"allEta": None, **REGION_LABEL,
                           "barrel_window_-1.00_+1.00": None},
-                         args.plots_dir, args.out_dir)
+                         args.plots_dir, args.out_dir,
+                         prompt_primary=res_prompt)
     else:
         print(f"[ratio] SKIP resolution: missing {rp} or {bp}")
     print(f"[ratio] {n} plots")

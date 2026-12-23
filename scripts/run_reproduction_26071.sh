@@ -10,7 +10,11 @@
 # txt/QA-PNG refresh - so one REFRESH=1 sweep leaves nothing stale.
 set -uo pipefail
 cd "$(dirname "$0")/.."
-mkdir -p runs output
+OUT_DIR=${OUT_DIR:-output}
+PLOTS_DIR=${PLOTS_DIR:-output/plot_tracking}
+EXTRA_METRIC_FLAGS=${EXTRA_METRIC_FLAGS:-}
+SKIP_MANUAL_QA=${SKIP_MANUAL_QA:-0}
+mkdir -p runs "$OUT_DIR" "$PLOTS_DIR"
 export PYTHONUNBUFFERED=1
 
 tunnel_alive() { (exec 3<>/dev/tcp/127.0.0.1/1294) 2>/dev/null; }
@@ -85,12 +89,12 @@ ensure_tunnel() { ensure_stack; }
 FAILED=()
 run_metric () {  # $1 metric  $2 tag  $3 filelist  [extra args...]
   local metric=$1 tag=$2 list=$3; shift 3
-  local out="output/${metric}_${tag}.json"
+  local out="${OUT_DIR}/${metric}_${tag}.json"
   case "$metric" in
     acceptance|efficiency)
       local region=${EXTRA_REGION:-central}
-      [[ $region == central ]] || out="output/${metric}_${region}_${tag}.json" ;;
-    *) out="output/${metric}_${tag}.json" ;;
+      [[ $region == central ]] || out="${OUT_DIR}/${metric}_${region}_${tag}.json" ;;
+    *) out="${OUT_DIR}/${metric}_${tag}.json" ;;
   esac
   if [[ -f $out ]]; then
     # REFRESH=1 was handled ONCE at startup (purge_stale_outputs): by the
@@ -115,8 +119,13 @@ run_metric () {  # $1 metric  $2 tag  $3 filelist  [extra args...]
       efficiency|resolution|fake-rate)
         reco_flags=(--min-reco-hits 4 --min-reco-si-hits 3) ;;
     esac
+    local extra_mflags=()
+    if [[ -n $EXTRA_METRIC_FLAGS ]]; then
+      read -r -a extra_mflags <<< "$EXTRA_METRIC_FLAGS"
+    fi
     if python3 -m trkperf "$metric" --file-list "$list" --dataset-tag "$tag" \
-      --min-q2-tier 1 "${reco_flags[@]}" "$@"; then
+      --min-q2-tier 1 --out-dir "$OUT_DIR" --plots-dir "$PLOTS_DIR" \
+      "${reco_flags[@]}" "${extra_mflags[@]}" "$@"; then
       return 0
     fi
     echo "[repro] attempt $attempt failed for $metric/$tag - retrying"
@@ -140,20 +149,20 @@ readonly CHUNK_FILES_CLEAN=80
 # while the first missing one regenerates. (Re-launching with REFRESH=1 again
 # would wipe the finished ones - so don't.)
 purge_stale_outputs() {
-  echo "[repro] REFRESH=1: purging stale 26071 tables + comparisons"
+  echo "[repro] REFRESH=1: purging stale 26071 tables + comparisons in $OUT_DIR"
   for base in acceptance acceptance_backward acceptance_forward \
               efficiency efficiency_backward efficiency_forward \
               resolution fake-rate; do
     for tag in clean26071 bkg26071; do
-      rm -f "output/${base}_${tag}.json" "output/${base}_${tag}.md" \
-            "output/${base}_${tag}.root"
+      rm -f "${OUT_DIR}/${base}_${tag}.json" "${OUT_DIR}/${base}_${tag}.md" \
+            "${OUT_DIR}/${base}_${tag}.root"
     done
   done
   for name in acceptance acceptance-backward acceptance-forward \
               efficiency efficiency-backward efficiency-forward \
               resolution fake-rate; do
-    rm -f "output/${name}_26071_comparison.json" \
-          "output/${name}_26071_comparison.md"
+    rm -f "${OUT_DIR}/${name}_26071_comparison.json" \
+          "${OUT_DIR}/${name}_26071_comparison.md"
   done
 }
 [[ ${REFRESH:-0} == 1 ]] && purge_stale_outputs
@@ -189,7 +198,7 @@ done
 # central metrics live at output/<metric>_<tag>.json; region metrics at
 # output/<metric>_<region>_<tag>.json (central keeps the legacy name).
 json_for () {  # $1 metric  $2 region("" for central)  $3 tag
-  if [[ -n $2 ]]; then echo "output/$1_$2_$3.json"; else echo "output/$1_$3.json"; fi
+  if [[ -n $2 ]]; then echo "${OUT_DIR}/$1_$2_$3.json"; else echo "${OUT_DIR}/$1_$3.json"; fi
 }
 for spec in "acceptance none" "acceptance backward" "acceptance forward" \
             "efficiency none" "efficiency backward" "efficiency forward" \
@@ -206,6 +215,7 @@ for spec in "acceptance none" "acceptance backward" "acceptance forward" \
   python3 -m trkperf compare --metric "${name}_26071" \
     --clean "$clean_json" \
     --bkg "$bkg_json" \
+    --out-dir "$OUT_DIR" \
     || { echo "[repro] compare $name failed"; FAILED+=("compare-$name"); }
 done
 for m in acceptance efficiency resolution fake-rate; do
@@ -220,12 +230,14 @@ for m in acceptance efficiency resolution fake-rate; do
       # JSON (same convention as the 26.02/26.07 mixed study).
       [[ $m == resolution || $m == fake-rate ]] && base=$(json_for "$m" "" "$tag")
       [[ -f $base ]] && python3 -m trkperf plot --json "$base" --grouped --eta-region "$r" \
+          --plots-dir "$PLOTS_DIR" \
         || { echo "[repro] plot skip $m/$tag/$r"; FAILED+=("plot-$m/$tag/$r"); }
     done
     # |eta| < 1.0 core view inside the barrel, alongside the standard plots.
     base=$(json_for "$m" "" "$tag")
     [[ -f $base ]] && python3 -m trkperf plot --json "$base" --grouped \
         --eta-region barrel --eta-window=-1.0,1.0 \
+        --plots-dir "$PLOTS_DIR" \
       || { echo "[repro] plot skip $m/$tag/barrel-window"; FAILED+=("plot-$m/$tag/barrel-window"); }
   done
 done
@@ -238,11 +250,11 @@ done
 # 15 acceptance eta-slice survey plots (clean only - acceptance is
 # background-free), one invocation per region-rule JSON.
 for spec in none backward forward; do
-  r=${spec}; [[ $r == none ]] && j=output/acceptance_clean26071.json \
-                              || j=output/acceptance_${r}_clean26071.json
+  r=${spec}; [[ $r == none ]] && j=${OUT_DIR}/acceptance_clean26071.json \
+                              || j=${OUT_DIR}/acceptance_${r}_clean26071.json
   if [[ -f $j ]]; then
     python3 -m trkperf plot --json "$j" --eta-slices \
-        --plots-dir output/plot_tracking \
+        --plots-dir "$PLOTS_DIR" \
       || { echo "[repro] eta-slices failed for $j"; FAILED+=("eta-slices-$spec"); }
   else
     echo "[repro] eta-slices skip $j (missing)"; FAILED+=("eta-slices-$spec")
@@ -250,28 +262,40 @@ for spec in none backward forward; do
 done
 
 # 13 bkg/clean ratio plots (efficiency x2 flavours + resolution).
-python3 scripts/make_ratio_plots.py \
+python3 scripts/make_ratio_plots.py --out-dir "$OUT_DIR" --plots-dir "$PLOTS_DIR" \
   || { echo "[repro] ratio plots incomplete"; FAILED+=("ratio-plots"); }
 
 # manual_QA eyeball dumps (open ROOT directly -> need the data stack).
 # Written to .tmp and moved into place ONLY on a clean run (up to 3
 # attempts): a transient XRootD drop must neither truncate the tracked txt
 # to a traceback nor leave a half-written file behind.
-if ensure_stack; then
+if [[ $SKIP_MANUAL_QA == 1 ]]; then
+  echo "[repro] manual_QA refresh skipped (SKIP_MANUAL_QA=1)"
+elif [[ $EXTRA_METRIC_FLAGS == *"--max-vtx-"* ]]; then
+  echo "[repro] manual_QA refresh skipped (custom --max-vtx-* flags not mirrored by manual_QA)"
+elif ensure_stack; then
+  qa_flags=()
+  [[ " $EXTRA_METRIC_FLAGS " == *" --prompt-primary "* ]] && qa_flags=(--prompt-primary)
   for pair in "clean filelists/clean26071_local.txt manual_check/qa" \
               "bkg filelists/bkg26071_local.txt manual_check/qa_bkg"; do
     set -- $pair; kind=$1; list=$2; qa_dir=$3
     f=$(head -1 "$list")
-    out="manual_check/manual_QA_${kind}.txt"; tmp="${out}.tmp"
+    if [[ $OUT_DIR == output ]]; then
+      out="manual_check/manual_QA_${kind}.txt"
+    else
+      out="${OUT_DIR}/manual_QA_${kind}.txt"
+      qa_dir="${PLOTS_DIR}/qa_${kind}"
+    fi
+    tmp="${out}.tmp"
     ok=0
     for attempt in 1 2 3; do
-      if python3 manual_check/manual_QA.py "$f" "$qa_dir" > "$tmp" 2>&1 \
+      if python3 manual_check/manual_QA.py "$f" "$qa_dir" 2 "${qa_flags[@]}" > "$tmp" 2>&1 \
          && grep -q 'QA-INTS fake' "$tmp"; then ok=1; break; fi
       echo "[repro] manual_QA $kind attempt $attempt failed - retrying"
       sleep 5
     done
     if [[ $ok == 1 ]]; then
-      mv "$tmp" "$out"; echo "[repro] manual_QA $kind refreshed"
+      mv "$tmp" "$out"; echo "[repro] manual_QA $kind refreshed -> $out"
     else
       rm -f "$tmp"
       echo "[repro] manual_QA refresh failed for $kind (tracked file kept)"

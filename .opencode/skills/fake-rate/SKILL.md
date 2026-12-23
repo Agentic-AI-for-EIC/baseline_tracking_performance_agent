@@ -42,6 +42,12 @@ rule as truth acceptance; --min-reco-hits 0 --min-reco-si-hits 0 to lift).
   momentum, so truth binning is impossible.
 - **No species axis** — a fake track has no true species by construction.
   Never bin fake rate by species.
+- Optional `--prompt-primary` (`--max-vtx-dr`, `--max-vtx-dz`, default 1.0 mm):
+  excludes reconstructed tracks that have a genuine match (`weight > 0.5`) to a
+  non-prompt truth particle (GEANT4 secondaries, displaced weak decays, or
+  overlaid background particles) from BOTH numerator and denominator
+  (`n_non_prompt_tracks_excluded`), so fake rate remains pure pattern-recognition
+  ghost fraction on the prompt-primary track sample.
 
 ## Procedure
 Follow `trkperf-grid-workflow` for discovery/escalation/compare. The commands:

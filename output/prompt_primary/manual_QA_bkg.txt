@@ -1,0 +1,33 @@
+primaries of interest: 645 in 99 events
+----- event 0 -----
+  MC primaries of interest: 4
+    truth   1   proton p= 68.477 eta= +4.04 [out-of-range] hits(total=0,Si=0):- -> no association
+    truth   7       e- p= 10.007 eta= -2.95 [backward endcap] hits(total=6,Si=4):BkMPGDx2,TrkEndx4 -> reco 1 w=1.00 MATCH
+    truth  10      pi+ p=  9.342 eta= +3.28 [forward endcap] hits(total=5,Si=3):FwMPGDx2,TrkEndx3 -> reco 0 w=1.00 MATCH
+    truth  11      pi- p= 22.161 eta= +4.14 [out-of-range] hits(total=0,Si=0):- -> no association
+  reco tracks with finite kinematics: 2
+    reco   0 p=  9.356 eta= +3.28 -> matched w=1.00 4/3-ok
+    reco   1 p= 10.382 eta= -2.95 -> matched w=1.00 4/3-ok
+
+----- event 1 -----
+  MC primaries of interest: 6
+    truth   8   proton p= 65.398 eta= +4.22 [out-of-range] hits(total=0,Si=0):- -> no association
+    truth   9       e- p= 10.015 eta= -2.72 [backward endcap] hits(total=6,Si=4):BkMPGDx2,TrkEndx4 -> reco 0 w=1.00 MATCH
+    truth  10      pi+ p= 14.929 eta= +4.62 [out-of-range] hits(total=0,Si=0):- -> no association
+    truth  11      pi- p=  6.467 eta= +3.09 [forward endcap] hits(total=7,Si=4):FwMPGDx2,TOFEndx1,TrkEndx4 -> reco 2 w=1.00 MATCH
+    truth  12      pi+ p= 10.387 eta= +4.19 [out-of-range] hits(total=0,Si=0):- -> no association
+    truth  13      pi- p=  2.607 eta= +2.62 [forward endcap] hits(total=9,Si=6):FwMPGDx2,TOFEndx1,TrkEndx6 -> reco 3 w=1.00 MATCH
+  reco tracks with finite kinematics: 4
+    reco   0 p= 10.153 eta= -2.73 -> matched w=1.00 4/3-ok
+    reco   1 p=  1.894 eta= -0.68 -> fake 4/3-FAIL
+    reco   2 p=  6.502 eta= +3.09 -> matched w=1.00 4/3-ok
+    reco   3 p=  2.556 eta= +2.62 -> matched w=1.00 4/3-ok
+
+barrel          n=  113 acc=0.965 eff=0.688 pooled_res_diag=0.006 tail=0.053 matched=75
+QA-INTS region=barrel n_gen=113 n_in_acc=109 n_match=75 n_match_in_acc=75
+backward endcap n=  109 acc=0.972 eff=0.972 pooled_res_diag=0.039 tail=0.087 matched=103
+QA-INTS region=backward_endcap n_gen=109 n_in_acc=106 n_match=103 n_match_in_acc=103
+forward endcap  n=  280 acc=0.746 eff=0.880 pooled_res_diag=0.037 tail=0.130 matched=184
+QA-INTS region=forward_endcap n_gen=280 n_in_acc=209 n_match=184 n_match_in_acc=184
+fake rate: 34/396 = 0.0859 (0 unbinnable + 36 reco-cut-failed tracks excluded)
+QA-INTS fake n_tracks=396 n_fake=34 n_cut_removed=36

@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .. import binning, config, matching, reco, truth
+from .. import binning, config, io, matching, reco, truth
 
 
 def _chunk_counts(
@@ -23,6 +23,8 @@ def _chunk_counts(
     found: list,
     min_reco_hits: int = config.RECO_MIN_HITS,
     min_reco_si_hits: int = config.RECO_MIN_SILICON_HITS,
+    max_vtx_dr_mm: float | None = None,
+    max_vtx_dz_mm: float | None = None,
 ) -> pd.DataFrame:
     """Per-chunk stage of the efficiency computation: read truth, hit-layer
     counts, reco and associations for one file-list chunk, build the matched
@@ -47,25 +49,43 @@ def _chunk_counts(
         file_paths, max_failures=max_failures, primary_only=True, shared_failures=shared
     )
     truth_df = truth.select_primary(truth_df, species=species)
+    if max_vtx_dr_mm is not None or max_vtx_dz_mm is not None:
+        vtx_df = truth.read_truth_vertex_offsets(
+            file_paths, max_failures=max_failures, shared_failures=shared
+        )
+        truth_df = io.drop_skipped_files(truth_df, file_paths, shared)
+        n_before = len(truth_df)
+        truth_df = truth.filter_prompt_primary(
+            truth_df, vtx_df, max_dr_mm=max_vtx_dr_mm, max_dz_mm=max_vtx_dz_mm
+        )
+        shared["n_non_prompt_removed"] = (
+            shared.get("n_non_prompt_removed", 0) + (n_before - len(truth_df))
+        )
 
     hit_counts = truth.read_truth_hit_counts(
         file_paths, max_failures=max_failures, shared_failures=shared,
         collections=spec["collections"], found_collections=found,
         keep_particles=truth_df[["file_id", "event", "idx"]],
     )
-    truth_df = truth.add_acceptance_flag(truth_df, hit_counts, min_hits=min_hits,
-                                         min_silicon_hits=min_silicon_hits)
-
     reco_df = reco.read_reco_tracks(file_paths, max_failures=max_failures, shared_failures=shared)
     assoc_df = matching.read_associations(
         file_paths, max_failures=max_failures, shared_failures=shared
     )
-    pairs = matching.build_matched_pairs(truth_df, reco_df, assoc_df, weight_threshold)
-
-    if (min_reco_hits > 0 or min_reco_si_hits > 0) and len(pairs):
+    counts = None
+    if min_reco_hits > 0 or min_reco_si_hits > 0:
         counts = reco.read_reco_track_hit_counts(
             file_paths, max_failures=max_failures, shared_failures=shared,
             region="auto")   # each track judged by its own eta's region rule
+
+    truth_df = io.drop_skipped_files(truth_df, file_paths, shared)
+    reco_df = io.drop_skipped_files(reco_df, file_paths, shared)
+    assoc_df = io.drop_skipped_files(assoc_df, file_paths, shared)
+
+    truth_df = truth.add_acceptance_flag(truth_df, hit_counts, min_hits=min_hits,
+                                         min_silicon_hits=min_silicon_hits)
+    pairs = matching.build_matched_pairs(truth_df, reco_df, assoc_df, weight_threshold)
+
+    if counts is not None and len(pairs):
         pairs = pairs.merge(counts.rename(columns={"idx": "rec_idx"})[
             ["file_id", "event", "rec_idx", "n_reco_hits", "n_reco_si_hits"]],
             on=["file_id", "event", "rec_idx"], how="left")
@@ -107,6 +127,8 @@ def compute_efficiency(
     chunk_files: int = 0,
     min_reco_hits: int = config.RECO_MIN_HITS,
     min_reco_si_hits: int = config.RECO_MIN_SILICON_HITS,
+    max_vtx_dr_mm: float | None = None,
+    max_vtx_dz_mm: float | None = None,
 ) -> pd.DataFrame:
     """Compute the track-finding-efficiency table for the given files.
 
@@ -166,7 +188,8 @@ def compute_efficiency(
         [
             _chunk_counts(c, species, weight_threshold, min_hits, min_silicon_hits,
                           max_failures, region, shared, found,
-                          min_reco_hits, min_reco_si_hits)
+                          min_reco_hits, min_reco_si_hits,
+                          max_vtx_dr_mm, max_vtx_dz_mm)
             for c in chunks
         ],
         ignore_index=True,
@@ -238,6 +261,9 @@ def compute_efficiency(
         "chunk_files": chunk_files or 0, "n_chunks": len(chunks),
         "min_reco_hits": min_reco_hits, "min_reco_si_hits": min_reco_si_hits,
         "n_reco_cut_removed": shared.get("n_reco_cut_removed", 0),
+        "prompt_primary": (max_vtx_dr_mm is not None or max_vtx_dz_mm is not None),
+        "max_vtx_dr_mm": max_vtx_dr_mm, "max_vtx_dz_mm": max_vtx_dz_mm,
+        "n_non_prompt_removed": shared.get("n_non_prompt_removed", 0),
     }
     # n_matched_in_acceptance is kept (not just used for the ratio): grouped
     # plots re-aggregate the within-acceptance efficiency from summed counts,

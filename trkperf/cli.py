@@ -208,6 +208,56 @@ def _add_reco_cut_args(sub: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_prompt_primary_args(sub: argparse.ArgumentParser) -> None:
+    """Optional prompt-primary truth vertex cut flags (relative to the event PV)."""
+    sub.add_argument(
+        "--prompt-primary",
+        action="store_true",
+        help="Restrict to prompt primary particles (generatorStatus == 1 AND "
+        f"truth vertex within dr <= {config.PROMPT_PRIMARY_MAX_DR_MM} mm, "
+        f"|dz| <= {config.PROMPT_PRIMARY_MAX_DZ_MM} mm of the event PV). "
+        "For fake-rate, tracks with a strict-majority match to non-prompt "
+        "truth particles are excluded from both numerator and denominator.",
+    )
+    sub.add_argument(
+        "--max-vtx-dr",
+        type=float,
+        default=None,
+        help="Explicit transverse truth-vertex cut (mm) relative to event PV "
+        "(overrides --prompt-primary's default).",
+    )
+    sub.add_argument(
+        "--max-vtx-dz",
+        type=float,
+        default=None,
+        help="Explicit longitudinal truth-vertex cut (mm) relative to event PV "
+        "(overrides --prompt-primary's default).",
+    )
+
+
+def _resolve_vtx_cuts(args: argparse.Namespace) -> tuple[float | None, float | None]:
+    dr = getattr(args, "max_vtx_dr", None)
+    dz = getattr(args, "max_vtx_dz", None)
+    if getattr(args, "prompt_primary", False):
+        if dr is None:
+            dr = config.PROMPT_PRIMARY_MAX_DR_MM
+        if dz is None:
+            dz = config.PROMPT_PRIMARY_MAX_DZ_MM
+    return dr, dz
+
+
+def _prompt_plot_title(meta: dict, metric_name: str, extra: str = "") -> str | None:
+    """Return a figure title carrying '[prompt primary]' when prompt_primary is
+    active, or None on canonical runs (preserving byte-identical legacy PNGs)."""
+    if not meta.get("prompt_primary"):
+        return None
+    tag = meta.get("dataset_tag", "")
+    head = f"{metric_name} ({tag})" if tag else metric_name
+    if extra:
+        head = f"{head} [{extra}]"
+    return f"{head}  [prompt primary]"
+
+
 def _write_outputs(
     df, metric_name: str, args: argparse.Namespace, n_files: int
 ) -> str:
@@ -254,6 +304,7 @@ def _write_outputs(
             df, value_col, err_col, plot_path, group_col=group_col,
             marker_col="eta_bin_center", group_color=group_color, log_y=log_y,
             ymin=ymin, marker_legend_loc=marker_loc,
+            title=_prompt_plot_title(meta, metric_name),
             cl_hint=_cl_hint(value_col),
             insufficient_col=_INSUFFICIENT_COL.get((metric_name, value_col)),
         )
@@ -274,6 +325,11 @@ def _run_species_metric(metric_name: str, compute_fn):
         if metric_name in ("resolution", "fake-rate", "efficiency"):
             kwargs["min_reco_hits"] = args.min_reco_hits
             kwargs["min_reco_si_hits"] = args.min_reco_si_hits
+        if metric_name in ("acceptance", "efficiency", "resolution"):
+            vtx_dr, vtx_dz = _resolve_vtx_cuts(args)
+            if vtx_dr is not None or vtx_dz is not None:
+                kwargs["max_vtx_dr_mm"] = vtx_dr
+                kwargs["max_vtx_dz_mm"] = vtx_dz
         df = compute_fn(files, species=args.species, max_failures=args.max_file_failures,
                         **kwargs)
         _write_outputs(df, metric_name, args, n_files=len(files))
@@ -285,9 +341,11 @@ def _run_species_metric(metric_name: str, compute_fn):
 def _run_fake_rate(args: argparse.Namespace):
     io_module.set_cache_dir(args.cache_dir)
     files = _read_file_list(args)
+    vtx_dr, vtx_dz = _resolve_vtx_cuts(args)
     df = fake_rate_module.compute_fake_rate(
         files, max_failures=args.max_file_failures,
         min_reco_hits=args.min_reco_hits, min_reco_si_hits=args.min_reco_si_hits,
+        max_vtx_dr_mm=vtx_dr, max_vtx_dz_mm=vtx_dz,
     )
     _write_outputs(df, FAKE_RATE_NAME, args, n_files=len(files))
     return df
@@ -351,14 +409,19 @@ def _run_plot(args: argparse.Namespace):
             for group, sub in allf.groupby("species_group", observed=True):
                 slug = str(group).split("/")[0].rstrip("+-")
                 plot_path = f"{pbase}_{suffix}_eta_slices_{slug}.png"
+                slice_title = (
+                    f"{metric_name} {group} ({meta.get('dataset_tag', '')}, "
+                    f"{meta.get('region', 'central')} rule)"
+                )
+                if meta.get("prompt_primary"):
+                    slice_title += "  [prompt primary]"
                 report.plot_metric_vs_p(
                     sub, value_col, err_col, plot_path, group_col="eta_label",
                     marker_col=None, group_color=None, log_y=log_y,
                     ymin=ymin, marker_legend_loc=marker_loc,
                     legend_title="eta bin",
                     cl_hint=_cl_hint(value_col),
-                    title=f"{metric_name} {group} ({meta.get('dataset_tag', '')}, "
-                          f"{meta.get('region', 'central')} rule)",
+                    title=slice_title,
                 )
                 print(f"[plot/{metric_name}] wrote {plot_path}")
                 n_plotted += 1
@@ -385,16 +448,22 @@ def _run_plot(args: argparse.Namespace):
             plot_path = f"{pbase}_{suffix}_grouped{region_tag}{window_tag}.png"
             group_col = "species_group"
             marker = "eta_region"
+            extra_lbl = getattr(args, "eta_region", None) or ""
+            if window_pair is not None:
+                extra_lbl = (f"{extra_lbl}, " if extra_lbl else "") + f"eta in [{window_pair[0]:+.2f},{window_pair[1]:+.2f}]"
+            ptitle = _prompt_plot_title(meta, metric_name, extra_lbl)
         else:
             frame = df
             plot_path = f"{pbase}_{suffix}.png"
             group_col = "species" if metric_name != FAKE_RATE_NAME else "__no_species_axis__"
             marker = "eta_bin_center"
+            ptitle = _prompt_plot_title(meta, metric_name)
         group_color = "black" if metric_name == FAKE_RATE_NAME else None
         report.plot_metric_vs_p(
             frame, value_col, err_col, plot_path, group_col=group_col,
             marker_col=marker, group_color=group_color, log_y=log_y,
             ymin=ymin, marker_legend_loc=marker_loc,
+            title=ptitle,
             cl_hint=_cl_hint(value_col),
             insufficient_col=_INSUFFICIENT_COL.get((metric_name, value_col)),
         )
@@ -438,11 +507,14 @@ def build_parser() -> argparse.ArgumentParser:
             )
         if name in ("efficiency", "resolution"):
             _add_reco_cut_args(p)
+        if name in ("acceptance", "efficiency", "resolution"):
+            _add_prompt_primary_args(p)
         p.set_defaults(func=_run_species_metric(name, fn))
 
     p = sub.add_parser(FAKE_RATE_NAME, help="Compute the fake-rate metric (no species axis).")
     _add_common_args(p)
     _add_reco_cut_args(p)
+    _add_prompt_primary_args(p)
     p.set_defaults(func=_run_fake_rate)
 
     p = sub.add_parser("compare", help="Compare a metric's clean vs bkg_mixed JSON results.")

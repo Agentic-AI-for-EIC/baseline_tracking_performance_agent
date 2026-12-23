@@ -234,7 +234,8 @@ def reco_track_hit_names(tree, path):
     return out
 
 
-def main(path, outdir, n_dump=2, reco_cut=True):
+def main(path, outdir, n_dump=2, reco_cut=True, prompt_primary=False,
+         max_vtx_dr_mm=1.0, max_vtx_dz_mm=1.0):
     # flaky endpoints (Operation expired): retry the open a few times before
     # giving up - the rest of the script is pure local computation.
     for attempt in range(3):
@@ -251,12 +252,21 @@ def main(path, outdir, n_dump=2, reco_cut=True):
     # library="np": each branch comes back as one object array with one entry
     # per EVENT (each entry itself an array over that event's particles), so
     # [...][ev] below means "this event's particles".
-    mc = tree.arrays(["MCParticles/MCParticles.PDG",
-                      "MCParticles/MCParticles.generatorStatus",
-                      "MCParticles/MCParticles.momentum.x",
-                      "MCParticles/MCParticles.momentum.y",
-                      "MCParticles/MCParticles.momentum.z"], library="np")
+    mc_branches = ["MCParticles/MCParticles.PDG",
+                   "MCParticles/MCParticles.generatorStatus",
+                   "MCParticles/MCParticles.momentum.x",
+                   "MCParticles/MCParticles.momentum.y",
+                   "MCParticles/MCParticles.momentum.z"]
+    if prompt_primary:
+        mc_branches += ["MCParticles/MCParticles.vertex.x",
+                        "MCParticles/MCParticles.vertex.y",
+                        "MCParticles/MCParticles.vertex.z",
+                        "MCParticles/MCParticles.endpoint.x",
+                        "MCParticles/MCParticles.endpoint.y",
+                        "MCParticles/MCParticles.endpoint.z"]
+    mc = tree.arrays(mc_branches, library="np")
     n_ev = len(mc["MCParticles/MCParticles.PDG"])
+    prompt_sim_set = set()  # (ev, sim_idx) of ALL prompt genStatus==1 particles
     # flatten to one row per particle, remembering (event, index) for joins
     rows = []  # (event, idx, pdg, pt, eta)
     for ev in range(n_ev):
@@ -265,8 +275,34 @@ def main(path, outdir, n_dump=2, reco_cut=True):
         px = mc["MCParticles/MCParticles.momentum.x"][ev]
         py = mc["MCParticles/MCParticles.momentum.y"][ev]
         pz = mc["MCParticles/MCParticles.momentum.z"][ev]
+        if prompt_primary:
+            vx = np.asarray(mc["MCParticles/MCParticles.vertex.x"][ev], dtype=float)
+            vy = np.asarray(mc["MCParticles/MCParticles.vertex.y"][ev], dtype=float)
+            vz = np.asarray(mc["MCParticles/MCParticles.vertex.z"][ev], dtype=float)
+            ex = np.asarray(mc["MCParticles/MCParticles.endpoint.x"][ev], dtype=float)
+            ey = np.asarray(mc["MCParticles/MCParticles.endpoint.y"][ev], dtype=float)
+            ez = np.asarray(mc["MCParticles/MCParticles.endpoint.z"][ev], dtype=float)
+            g_arr = np.asarray(gen)
+            m4 = np.where(g_arr == 4)[0]
+            m21 = np.where(g_arr == 21)[0]
+            m1 = np.where(g_arr == 1)[0]
+            if len(m4):
+                pvx, pvy, pvz = ex[m4[0]], ey[m4[0]], ez[m4[0]]
+            elif len(m21):
+                pvx, pvy, pvz = ex[m21[0]], ey[m21[0]], ez[m21[0]]
+            elif len(m1):
+                pvx, pvy, pvz = float(np.median(vx[m1])), float(np.median(vy[m1])), float(np.median(vz[m1]))
+            else:
+                pvx = pvy = pvz = np.nan
+            for idx1 in m1:
+                dr = float(np.hypot(vx[idx1] - pvx, vy[idx1] - pvy))
+                dz = abs(float(vz[idx1] - pvz))
+                if dr <= max_vtx_dr_mm and dz <= max_vtx_dz_mm:
+                    prompt_sim_set.add((ev, int(idx1)))
         for i, (p, g) in enumerate(zip(pdg, gen)):
             if g != 1 or p not in WANT_PDG:
+                continue
+            if prompt_primary and (ev, int(i)) not in prompt_sim_set:
                 continue
             pt = float(np.hypot(px[i], py[i]))
             ptot = float(np.sqrt(px[i] ** 2 + py[i] ** 2 + pz[i] ** 2))
@@ -351,6 +387,7 @@ def main(path, outdir, n_dump=2, reco_cut=True):
     # rate matches reco->truth - exactly like trkperf/matching.py)
     best = {}  # (event, sim_idx) -> (weight, rec_idx), highest weight wins
     best_track = {}  # (event, rec_idx) -> weight, highest weight wins
+    best_track_sim = {}  # (event, rec_idx) -> sim_idx of that best match
     try:
         a = tree.arrays(["CentralCKFTrackAssociations/CentralCKFTrackAssociations.weight",
                          "_CentralCKFTrackAssociations_rec/_CentralCKFTrackAssociations_rec.index",
@@ -370,6 +407,7 @@ def main(path, outdir, n_dump=2, reco_cut=True):
                 tkey = (ev, int(rr))
                 if tkey not in best_track or ww > best_track[tkey]:
                     best_track[tkey] = float(ww)
+                    best_track_sim[tkey] = int(ss)
     except Exception as exc:
         # Not recoverable: without associations every truth particle looks
         # unmatched (efficiency 0) and every track fake (fake rate 100%).
@@ -611,8 +649,19 @@ def main(path, outdir, n_dump=2, reco_cut=True):
     # track's region by its eta-BIN CENTRE - the same (lo,hi] rule trkperf's
     # region="auto" reproduces (raw |eta|<1.5 would put eta=+1.5 in forward,
     # the binning puts it in (1.0,1.5] -> barrel)
-    kept = {k: v for k, v in binnable.items()
-            if track_ok(track_region(v[1]), k[0], k[1])}
+    kept_cut = {k: v for k, v in binnable.items()
+                if track_ok(track_region(v[1]), k[0], k[1])}
+    n_cut_removed = n_binnable - len(kept_cut)
+    if prompt_primary:
+        # Exclude genuine matches (w > MATCH_WEIGHT) to non-prompt truth
+        # particles from both numerator and denominator, matching trkperf.
+        kept = {
+            k: v for k, v in kept_cut.items()
+            if best_track.get(k, 0.0) <= MATCH_WEIGHT
+            or (k[0], best_track_sim[k]) in prompt_sim_set
+        }
+    else:
+        kept = kept_cut
     n_tracks = len(kept)
     # best_track.get(key, 0.0): a track with no association at all counts as
     # weight 0, i.e. fake - same as trkperf's fillna(0) before the threshold
@@ -622,19 +671,20 @@ def main(path, outdir, n_dump=2, reco_cut=True):
     n_unbinnable = len(reco_p) - n_binnable
     print(f"fake rate: {n_fake}/{n_tracks} = "
           f"{(n_fake / n_tracks if n_tracks else float('nan')):.4f} "
-          f"({n_unbinnable} unbinnable + {n_binnable - n_tracks} reco-cut-failed "
+          f"({n_unbinnable} unbinnable + {n_cut_removed} reco-cut-failed "
           f"tracks excluded)")
     print(f"QA-INTS fake n_tracks={n_tracks} n_fake={n_fake} "
-          f"n_cut_removed={n_binnable - n_tracks}")
+          f"n_cut_removed={n_cut_removed}")
 
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
-    unknown = flags - {"--no-reco-cut"}
+    unknown = flags - {"--no-reco-cut", "--prompt-primary"}
     if not args or unknown:
         sys.exit("usage: python3 manual_QA.py <file.root> [outdir] [n_dump] "
-                 "[--no-reco-cut]")
+                 "[--no-reco-cut] [--prompt-primary]")
     n_dump = int(args[2]) if len(args) > 2 else 2
     main(args[0], args[1] if len(args) > 1 else "qa_out",
-         n_dump=n_dump, reco_cut="--no-reco-cut" not in flags)
+         n_dump=n_dump, reco_cut="--no-reco-cut" not in flags,
+         prompt_primary="--prompt-primary" in flags)

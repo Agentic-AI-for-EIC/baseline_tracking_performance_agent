@@ -321,6 +321,20 @@ RESOLUTION_FIT_CORE_SIGMA: float = 3.0  # refit window = +/- N * first-pass sigm
 # non-converged.
 RESOLUTION_MAX_SIGMA: float = 1.0
 
+#: Prompt-primary truth vertex cut defaults (mm, matching MCParticles.vertex.*),
+#: measured relative to each event's true primary collision vertex:
+#:   1. generatorStatus == 4 beam-particle endpoint (set directly by the EIC
+#:      Afterburner to the smeared collision PV; background beam particles use
+#:      status >= 2000, never 4; verified 0.00 mm spread on 7,045 clean + 990
+#:      bkg events),
+#:   2. generatorStatus == 21 hard-parton endpoint (or vertex if endpoint is
+#:      absent),
+#:   3. event median of generatorStatus == 1 vertices (gun / synthetic fallback).
+#: Only applied when --prompt-primary (or --max-vtx-dr / --max-vtx-dz) is
+#: passed; default runs remain generatorStatus == 1 with no vertex cut.
+PROMPT_PRIMARY_MAX_DR_MM: float = 1.0
+PROMPT_PRIMARY_MAX_DZ_MM: float = 1.0
+
 # ---------------------------------------------------------------------------
 # Dataset registry. Two sample "types": clean (Type 1) and the beam-induced
 # background overlay (Type 2). File paths are resolved at run time via the

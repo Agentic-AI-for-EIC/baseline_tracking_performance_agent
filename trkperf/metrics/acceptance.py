@@ -15,7 +15,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .. import binning, config, truth
+from .. import binning, config, io, truth
 
 
 def compute_acceptance(
@@ -25,6 +25,8 @@ def compute_acceptance(
     min_silicon_hits: int | None = None,
     max_failures: int = 0,
     region: str = "central",
+    max_vtx_dr_mm: float | None = None,
+    max_vtx_dz_mm: float | None = None,
 ) -> pd.DataFrame:
     """Compute the acceptance table for the given files.
 
@@ -64,12 +66,24 @@ def compute_acceptance(
         shared_failures=(shared := {}),
     )
     truth_df = truth.select_primary(truth_df, species=species)
+    n_non_prompt_removed = 0
+    if max_vtx_dr_mm is not None or max_vtx_dz_mm is not None:
+        vtx_df = truth.read_truth_vertex_offsets(
+            file_paths, max_failures=max_failures, shared_failures=shared
+        )
+        truth_df = io.drop_skipped_files(truth_df, file_paths, shared)
+        n_before = len(truth_df)
+        truth_df = truth.filter_prompt_primary(
+            truth_df, vtx_df, max_dr_mm=max_vtx_dr_mm, max_dz_mm=max_vtx_dz_mm
+        )
+        n_non_prompt_removed = n_before - len(truth_df)
 
     hit_counts = truth.read_truth_hit_counts(
         file_paths, max_failures=max_failures, shared_failures=shared,
         collections=spec["collections"], found_collections=(found := []),
         keep_particles=truth_df[["file_id", "event", "idx"]],
     )
+    truth_df = io.drop_skipped_files(truth_df, file_paths, shared)
     truth_df = truth.add_acceptance_flag(truth_df, hit_counts, min_hits=min_hits,
                                          min_silicon_hits=min_silicon_hits)
 
@@ -111,5 +125,9 @@ def compute_acceptance(
                                   "species": species,
                                   "region": region,
                                   "collections": list(spec["collections"]),
-                                  "collections_found": found}
+                                  "collections_found": found,
+                                  "prompt_primary": (max_vtx_dr_mm is not None or max_vtx_dz_mm is not None),
+                                  "max_vtx_dr_mm": max_vtx_dr_mm,
+                                  "max_vtx_dz_mm": max_vtx_dz_mm,
+                                  "n_non_prompt_removed": n_non_prompt_removed}
     return result

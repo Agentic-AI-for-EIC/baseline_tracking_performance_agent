@@ -1869,5 +1869,149 @@ class TestBootstrapSigmaErr(unittest.TestCase):
         self.assertEqual(boot.mu, base.mu)
 
 
+class TestPromptPrimary(unittest.TestCase):
+    """Prompt-primary vertex cut relative to the event PV (gen4.end > gen21.end > gen1.med)."""
+
+    def test_pv_priority_gen4_end_beats_isr_displaced_gen21_vtx(self):
+        from trkperf import truth
+        raw = pd.DataFrame([
+            # event 0: ISR trap (like real Event 887): genStatus==21[0] has an
+            # upstream creation vertex z=+2250 mm, while genStatus==4 endpoint
+            # (and gen21 endpoint) sits at the true collision PV (0.1, 0.0, -32.5).
+            {"file_id": 0, "event": 0, "idx": 0, "generator_status": 4,
+             "vx": 0.0, "vy": 0.0, "vz": 0.0, "ex": 0.1, "ey": 0.0, "ez": -32.5},
+            {"file_id": 0, "event": 0, "idx": 1, "generator_status": 21,
+             "vx": 50.8, "vy": -2.2, "vz": 2250.0, "ex": 0.1, "ey": 0.0, "ez": -32.5},
+            {"file_id": 0, "event": 0, "idx": 2, "generator_status": 1,
+             "vx": 0.1, "vy": 0.0, "vz": -32.5, "ex": 10.0, "ey": 10.0, "ez": 100.0},
+            {"file_id": 0, "event": 0, "idx": 3, "generator_status": 1,
+             "vx": 5.1, "vy": 0.0, "vz": -32.5, "ex": 20.0, "ey": 20.0, "ez": 200.0},
+            {"file_id": 0, "event": 0, "idx": 4, "generator_status": 0,
+             "vx": 0.1, "vy": 0.0, "vz": -32.5, "ex": 30.0, "ey": 30.0, "ez": 300.0},
+            # event 1: no genStatus==4 -> falls back to genStatus==21 endpoint
+            {"file_id": 0, "event": 1, "idx": 0, "generator_status": 21,
+             "vx": 99.0, "vy": 99.0, "vz": 999.0, "ex": 0.2, "ey": -0.1, "ez": 30.0},
+            {"file_id": 0, "event": 1, "idx": 1, "generator_status": 1,
+             "vx": 0.2, "vy": -0.1, "vz": 30.0, "ex": 0.0, "ey": 0.0, "ez": 0.0},
+            {"file_id": 0, "event": 1, "idx": 2, "generator_status": 1,
+             "vx": 0.2, "vy": -0.1, "vz": 35.0, "ex": 0.0, "ey": 0.0, "ez": 0.0},
+            # event 2: neither gen4 nor gen21 -> median of genStatus==1 vertices
+            {"file_id": 0, "event": 2, "idx": 0, "generator_status": 1,
+             "vx": 1.0, "vy": 0.0, "vz": 10.0, "ex": 0.0, "ey": 0.0, "ez": 0.0},
+            {"file_id": 0, "event": 2, "idx": 1, "generator_status": 1,
+             "vx": 1.0, "vy": 0.0, "vz": 10.0, "ex": 0.0, "ey": 0.0, "ez": 0.0},
+            {"file_id": 0, "event": 2, "idx": 2, "generator_status": 1,
+             "vx": 4.0, "vy": 0.0, "vz": 10.0, "ex": 0.0, "ey": 0.0, "ez": 0.0},
+        ])
+        vtx = truth._vertex_offsets_from_df(raw)
+        self.assertEqual(len(vtx), 7)  # only genStatus == 1 rows
+        e0 = vtx[vtx["event"] == 0].set_index("idx")
+        self.assertAlmostEqual(float(e0.loc[2, "vtx_dr_mm"]), 0.0, places=9)
+        self.assertAlmostEqual(float(e0.loc[3, "vtx_dr_mm"]), 5.0, places=9)
+        kept = truth.filter_prompt_primary(
+            vtx[["file_id", "event", "idx"]], vtx, max_dr_mm=1.0, max_dz_mm=1.0
+        )
+        self.assertEqual(list(kept[kept["event"] == 0]["idx"]), [2])
+        self.assertEqual(list(kept[kept["event"] == 1]["idx"]), [1])
+        self.assertEqual(sorted(kept[kept["event"] == 2]["idx"].tolist()), [0, 1])
+
+    def test_fake_rate_excludes_non_prompt_matches_not_marks_fake(self):
+        from unittest import mock
+        from trkperf.metrics import fake_rate as FR
+        # 4 reco tracks at p=2.0 GeV, eta=0.0:
+        #   idx=0: w=0.9 to sim_idx=10 (prompt gen1, dr=0, dz=0) -> REAL prompt
+        #   idx=1: w=0.9 to sim_idx=11 (displaced gen1, dr=25 mm) -> EXCLUDED
+        #   idx=2: w=0.9 to sim_idx=12 (GEANT4 secondary gen0, absent from vtx_df) -> EXCLUDED
+        #   idx=3: w=0.3 to sim_idx=10 (combinatorial ghost, w<=0.5) -> FAKE
+        reco_df = pd.DataFrame({
+            "file_id": [0, 0, 0, 0], "event": [0, 0, 0, 0], "idx": [0, 1, 2, 3],
+            "p": [2.0, 2.0, 2.0, 2.0], "pt": [2.0, 2.0, 2.0, 2.0],
+            "eta": [0.0, 0.0, 0.0, 0.0], "phi": [0.0, 0.0, 0.0, 0.0],
+        })
+        assoc_df = pd.DataFrame({
+            "file_id": [0, 0, 0, 0], "event": [0, 0, 0, 0], "idx": [0, 1, 2, 3],
+            "rec_idx": [0, 1, 2, 3], "sim_idx": [10, 11, 12, 10],
+            "weight": [0.9, 0.9, 0.9, 0.3],
+        })
+        vtx_df = pd.DataFrame({
+            "file_id": [0, 0], "event": [0, 0], "idx": [10, 11],
+            "vtx_dr_mm": [0.0, 25.0], "vtx_dz_mm": [0.0, 0.0],
+        })
+        with mock.patch("trkperf.reco.read_reco_tracks", return_value=reco_df), \
+             mock.patch("trkperf.matching.read_associations", return_value=assoc_df), \
+             mock.patch("trkperf.truth.read_truth_vertex_offsets", return_value=vtx_df):
+            out = FR.compute_fake_rate(
+                ["f0.root"], min_reco_hits=0, min_reco_si_hits=0,
+                max_vtx_dr_mm=1.0, max_vtx_dz_mm=1.0,
+            )
+        # Only idx=0 (real prompt) and idx=3 (ghost) remain; idx=1,2 excluded!
+        self.assertEqual(int(out["n_tracks"].sum()), 2)
+        self.assertEqual(int(out["n_fake"].sum()), 1)
+        self.assertEqual(out.attrs["run_params"]["n_non_prompt_tracks_excluded"], 2)
+
+    def test_skipped_vertex_file_drops_tracks_cleanly_even_without_reco_cut(self):
+        from unittest import mock
+        from trkperf.metrics import fake_rate as FR
+        # File 0 succeeds; file 1 fails during read_truth_vertex_offsets and is
+        # added to shared['skipped']. With min_reco_hits=0, file 1's tracks must
+        # be dropped completely - neither counted as fake nor as excluded.
+        reco_df = pd.DataFrame({
+            "file_id": [0, 1], "event": [0, 0], "idx": [0, 0],
+            "p": [2.0, 2.0], "pt": [2.0, 2.0], "eta": [0.0, 0.0], "phi": [0.0, 0.0],
+        })
+        assoc_df = pd.DataFrame({
+            "file_id": [0, 1], "event": [0, 0], "idx": [0, 0],
+            "rec_idx": [0, 0], "sim_idx": [5, 5], "weight": [0.95, 0.95],
+        })
+
+        def fake_vtx(paths, *, max_failures=0, shared_failures=None):
+            shared_failures.setdefault("skipped", []).append(paths[1])
+            return pd.DataFrame({
+                "file_id": [0], "event": [0], "idx": [5],
+                "vtx_dr_mm": [0.0], "vtx_dz_mm": [0.0],
+            })
+
+        with mock.patch("trkperf.reco.read_reco_tracks", return_value=reco_df), \
+             mock.patch("trkperf.matching.read_associations", return_value=assoc_df), \
+             mock.patch("trkperf.truth.read_truth_vertex_offsets", side_effect=fake_vtx):
+            out = FR.compute_fake_rate(
+                ["f0.root", "f1.root"], max_failures=1,
+                min_reco_hits=0, min_reco_si_hits=0,
+                max_vtx_dr_mm=1.0, max_vtx_dz_mm=1.0,
+            )
+        self.assertEqual(int(out["n_tracks"].sum()), 1)
+        self.assertEqual(int(out["n_fake"].sum()), 0)
+        self.assertEqual(out.attrs["run_params"]["n_non_prompt_tracks_excluded"], 0)
+        self.assertEqual(out.attrs["skipped_files"], ["f1.root"])
+
+    def test_vtx_cache_key_hashes_recipe_and_plot_title_respects_mode(self):
+        from unittest import mock
+        from trkperf import cli, truth
+        k1 = truth._vtx_cache_path("/c", "root://x//a.root")
+        with mock.patch.object(truth, "_PV_RECIPE", "changed"):
+            k2 = truth._vtx_cache_path("/c", "root://x//a.root")
+        self.assertNotEqual(k1, k2)
+        # Canonical plot title stays None; prompt mode annotates [prompt primary]
+        self.assertIsNone(cli._prompt_plot_title({"dataset_tag": "clean26071"}, "efficiency"))
+        self.assertIn(
+            "[prompt primary]",
+            cli._prompt_plot_title(
+                {"dataset_tag": "clean26071", "prompt_primary": True},
+                "efficiency", "barrel",
+            ),
+        )
+
+    def test_cli_prompt_primary_flags(self):
+        from trkperf import cli
+        p = cli.build_parser()
+        for cmd in ("acceptance", "efficiency", "resolution", "fake-rate"):
+            args = p.parse_args([cmd, "--dataset-tag", "clean26071", "--prompt-primary"])
+            dr, dz = cli._resolve_vtx_cuts(args)
+            self.assertEqual(dr, config.PROMPT_PRIMARY_MAX_DR_MM)
+            self.assertEqual(dz, config.PROMPT_PRIMARY_MAX_DZ_MM)
+            args0 = p.parse_args([cmd, "--dataset-tag", "clean26071"])
+            self.assertEqual(cli._resolve_vtx_cuts(args0), (None, None))
+
+
 if __name__ == "__main__":
     unittest.main()

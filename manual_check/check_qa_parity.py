@@ -34,12 +34,13 @@ REGIONS = [("barrel", "central", "efficiency"),
            ("forward_endcap", "forward", "efficiency_forward")]
 
 
-def qa_ints(files):
+def qa_ints(files, prompt_primary: bool = False):
     """Sum manual_QA integer lines over files."""
     acc = {}
+    extra = ["--prompt-primary"] if prompt_primary else []
     for f in files:
         res = subprocess.run([sys.executable, "manual_check/manual_QA.py", f,
-                              "/tmp/qa_parity", "0"],
+                              "/tmp/opencode/qa_parity", "0", *extra],
                              capture_output=True, text=True, check=True)
         for m in QA_INTS_REGION.finditer(res.stdout):
             d = acc.setdefault(("region", m.group(1)), dict.fromkeys(
@@ -56,13 +57,17 @@ def qa_ints(files):
     return acc
 
 
-def trkperf_totals(files, tag):
+def trkperf_totals(files, tag, prompt_primary: bool = False):
     """Same numbers from trkperf's own pipeline (defaults = strict + 4/3)."""
+    from trkperf import config
     from trkperf.metrics import efficiency as EFF
     from trkperf.metrics import fake_rate as FR
     out = {}
     lst = list(files)
-    fk = FR.compute_fake_rate(lst, max_failures=20)
+    vkw = ({"max_vtx_dr_mm": config.PROMPT_PRIMARY_MAX_DR_MM,
+            "max_vtx_dz_mm": config.PROMPT_PRIMARY_MAX_DZ_MM}
+           if prompt_primary else {})
+    fk = FR.compute_fake_rate(lst, max_failures=20, **vkw)
     # manual_QA prints ONE file-wide fake line; compare like-for-like
     # (the region split of the same rows adds nothing).
     out[("fake",)] = {"n_tracks": int(fk.n_tracks.sum()),
@@ -70,7 +75,8 @@ def trkperf_totals(files, tag):
     for qa_name, rule, fname in REGIONS:
         eff = EFF.compute_efficiency(
             lst, max_failures=20,
-            region=rule if rule != "central" else "central")
+            region=rule if rule != "central" else "central",
+            **vkw)
         eff["R"] = eff["eta_bin_center"].map(report.eta_region)
         s = eff[eff["R"] == ("barrel" if qa_name == "barrel" else
                              ("backward endcap" if qa_name == "backward_endcap"
@@ -84,14 +90,20 @@ def trkperf_totals(files, tag):
 
 
 def main():
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 10
-    kind = sys.argv[2] if len(sys.argv) > 2 else "clean"
+    pos = [a for a in sys.argv[1:] if not a.startswith("--")]
+    flags = {a for a in sys.argv[1:] if a.startswith("--")}
+    unknown = flags - {"--prompt-primary"}
+    if unknown:
+        raise SystemExit(f"unknown flags: {sorted(unknown)}")
+    prompt_primary = "--prompt-primary" in flags
+    n = int(pos[0]) if len(pos) > 0 else 10
+    kind = pos[1] if len(pos) > 1 else "clean"
     from trkperf import io
     io.set_cache_dir(f"cache/{kind}26071_files")
     files = [l.strip() for l in open(f"filelists/{kind}26071_local.txt")
              if l.strip()][:n]
-    q = qa_ints(files)
-    t = trkperf_totals(files, kind)
+    q = qa_ints(files, prompt_primary=prompt_primary)
+    t = trkperf_totals(files, kind, prompt_primary=prompt_primary)
     bad = 0
     print(f"{'metric':<44}{'trkperf':>10}{'manual_QA':>10}")
     for key in sorted(set(q) & set(t)):

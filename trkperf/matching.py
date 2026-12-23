@@ -151,7 +151,7 @@ def find_fake_tracks(
     best = _best_association(assoc_df, group_cols=[*_JOIN_KEYS, "rec_idx"])
 
     merged = reco_df.merge(
-        best[[*_JOIN_KEYS, "rec_idx", "weight"]],
+        best[[*_JOIN_KEYS, "rec_idx", "sim_idx", "weight"]],
         left_on=[*_JOIN_KEYS, "idx"],
         right_on=[*_JOIN_KEYS, "rec_idx"],
         how="left",

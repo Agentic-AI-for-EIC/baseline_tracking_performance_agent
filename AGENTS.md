@@ -119,9 +119,19 @@ impact of beam-induced background on tracking performance.
 ## Data model
 - Tree: `events`.
 - Truth reference ("true GEANT tracks"): `MCParticles` — `.PDG`,
-  `.generatorStatus`, `.momentum.x/y/z` (GeV), `.mass`. pT = p*sin(theta),
-  eta = -ln(tan(theta/2)), always computed from the truth momentum vector,
-  never from a dataset's nominal bin label.
+  `.generatorStatus`, `.momentum.x/y/z` (GeV), `.mass` (plus `.vertex.x/y/z`
+  and `.endpoint.x/y/z` in mm when `--prompt-primary` is enabled).
+  pT = p*sin(theta), eta = -ln(tan(theta/2)), always computed from the truth
+  momentum vector, never from a dataset's nominal bin label. Canonical runs
+  select `generatorStatus == 1` (all generator final-state primaries, including
+  weak-decay daughters such as K0S/Lambda). Optional `--prompt-primary`
+  (`--max-vtx-dr`, `--max-vtx-dz`, default 1.0 mm / 1.0 mm) restricts to
+  prompt primaries within `(dr, |dz|)` of the event's true collision PV
+  (`generatorStatus == 4` beam-particle endpoint set by the EIC Afterburner,
+  falling back to `generatorStatus == 21` endpoint then `generatorStatus == 1`
+  median); in `fake-rate`, reconstructed tracks with a strict-majority match
+  to non-prompt truth particles are excluded from both numerator and
+  denominator so fake rate retains its pattern-recognition ghost definition.
 - Central-tracking truth hits (for acceptance): `SiBarrelHits`,
   `VertexBarrelHits`, `TrackerEndcapHits`, `MPGDBarrelHits`,
   `OuterMPGDBarrelHits`, `BackwardMPGDEndcapHits`, `ForwardMPGDEndcapHits`,

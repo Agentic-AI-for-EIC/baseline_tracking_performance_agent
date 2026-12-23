@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from .. import binning, config, matching, reco
+from .. import binning, config, io, matching, reco, truth
 
 
 def compute_fake_rate(
@@ -21,6 +21,8 @@ def compute_fake_rate(
     max_failures: int = 0,
     min_reco_hits: int = config.RECO_MIN_HITS,
     min_reco_si_hits: int = config.RECO_MIN_SILICON_HITS,
+    max_vtx_dr_mm: float | None = None,
+    max_vtx_dz_mm: float | None = None,
 ) -> pd.DataFrame:
     """Compute the fake-rate table for the given files.
 
@@ -52,20 +54,67 @@ def compute_fake_rate(
     assoc_df = matching.read_associations(
         file_paths, max_failures=max_failures, shared_failures=shared
     )
-
-    flagged = matching.find_fake_tracks(reco_df, assoc_df, weight_threshold)
-
-    n_reco_cut_removed = 0
+    counts = None
     if min_reco_hits > 0 or min_reco_si_hits > 0:
         counts = reco.read_reco_track_hit_counts(
             file_paths, max_failures=max_failures, shared_failures=shared,
             region="auto")   # each track judged by its own eta's region rule
+    vtx_df = None
+    if max_vtx_dr_mm is not None or max_vtx_dz_mm is not None:
+        vtx_df = truth.read_truth_vertex_offsets(
+            file_paths, max_failures=max_failures, shared_failures=shared
+        )
+
+    # All I/O reads are complete: align every table to the shared non-skipped
+    # file set before computing cut/exclusion counts or joining.
+    reco_df = io.drop_skipped_files(reco_df, file_paths, shared)
+    assoc_df = io.drop_skipped_files(assoc_df, file_paths, shared)
+    if counts is not None:
+        counts = io.drop_skipped_files(counts, file_paths, shared)
+    if vtx_df is not None:
+        vtx_df = io.drop_skipped_files(vtx_df, file_paths, shared)
+
+    flagged = matching.find_fake_tracks(reco_df, assoc_df, weight_threshold)
+
+    n_reco_cut_removed = 0
+    if counts is not None:
         flagged = flagged.merge(counts, on=["file_id", "event", "idx"], how="left")
         nh = flagged["n_reco_hits"].fillna(-1)
         ns = flagged["n_reco_si_hits"].fillna(-1)
         keep = (nh >= min_reco_hits) & (ns >= min_reco_si_hits)
         n_reco_cut_removed = int((~keep).sum())
         flagged = flagged[keep]
+
+    n_non_prompt_tracks_excluded = 0
+    if vtx_df is not None:
+        # Prompt-primary mode: fake rate measures pattern-recognition ghosts
+        # (assoc_weight <= weight_threshold) within the prompt-primary track
+        # sample. Reconstructed tracks with a genuine strict-majority match
+        # (assoc_weight > weight_threshold) to a NON-prompt particle (GEANT4
+        # secondary genStatus == 0, displaced weak-decay daughter, or overlaid
+        # background particle) are real trajectories of out-of-scope particles,
+        # NOT pattern-recognition fakes - exclude them from BOTH numerator and
+        # denominator and record n_non_prompt_tracks_excluded in run_params.
+        ok_p = vtx_df["vtx_dr_mm"].notna() & vtx_df["vtx_dz_mm"].notna()
+        if max_vtx_dr_mm is not None:
+            ok_p = ok_p & (vtx_df["vtx_dr_mm"] <= float(max_vtx_dr_mm))
+        if max_vtx_dz_mm is not None:
+            ok_p = ok_p & (vtx_df["vtx_dz_mm"] <= float(max_vtx_dz_mm))
+        prompt_keys = (
+            vtx_df.loc[ok_p, ["file_id", "event", "idx"]]
+            .rename(columns={"idx": "sim_idx"})
+            .assign(sim_idx=lambda d: d["sim_idx"].astype("Int64"),
+                    _is_prompt_primary=True)
+        )
+        flagged = flagged.assign(
+            sim_idx=pd.to_numeric(flagged["sim_idx"], errors="coerce").astype("Int64")
+        ).merge(
+            prompt_keys, on=["file_id", "event", "sim_idx"], how="left"
+        )
+        is_prompt = flagged["_is_prompt_primary"].fillna(False).astype(bool)
+        non_prompt_match = (~flagged["is_fake"]) & (~is_prompt)
+        n_non_prompt_tracks_excluded = int(non_prompt_match.sum())
+        flagged = flagged[~non_prompt_match].drop(columns=["_is_prompt_primary"])
 
     flagged = binning.assign_bins(flagged)
     # Tracks with unmeasurable kinematics (qOverP == 0 or NaN angles) can never
@@ -111,5 +160,9 @@ def compute_fake_rate(
         "min_reco_hits": min_reco_hits,
         "min_reco_si_hits": min_reco_si_hits,
         "n_reco_cut_removed": n_reco_cut_removed,
+        "prompt_primary": (max_vtx_dr_mm is not None or max_vtx_dz_mm is not None),
+        "max_vtx_dr_mm": max_vtx_dr_mm,
+        "max_vtx_dz_mm": max_vtx_dz_mm,
+        "n_non_prompt_tracks_excluded": n_non_prompt_tracks_excluded,
     }
     return result

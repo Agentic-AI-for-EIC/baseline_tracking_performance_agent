@@ -6,6 +6,11 @@ particle: this module is where that reference is built.
 
 from __future__ import annotations
 
+import hashlib
+import os
+import sys
+import time
+
 import numpy as np
 import pandas as pd
 
@@ -301,3 +306,200 @@ def add_acceptance_flag(
     merged["in_acceptance"] = ((merged["n_hits_total"] >= min_hits)
                                & (merged["n_hits_si"] >= min_silicon_hits))
     return merged
+
+
+_MCPARTICLES_VERTEX_COLUMNS = {
+    "generator_status": "MCParticles/MCParticles.generatorStatus",
+    "vx": "MCParticles/MCParticles.vertex.x",
+    "vy": "MCParticles/MCParticles.vertex.y",
+    "vz": "MCParticles/MCParticles.vertex.z",
+    "ex": "MCParticles/MCParticles.endpoint.x",
+    "ey": "MCParticles/MCParticles.endpoint.y",
+    "ez": "MCParticles/MCParticles.endpoint.z",
+}
+
+#: Recipe tag hashed into _vtx_cache_path alongside the column specification so
+#: any change to the PV priority chain automatically invalidates old caches.
+_PV_RECIPE = "pv_gen4_end>gen21_end>gen21_vtx>gen1_med"
+
+
+def _vertex_offsets_from_df(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute per-primary (generatorStatus == 1) vertex offsets (mm) relative
+    to the event's true primary collision vertex:
+      1. generatorStatus == 4 beam-particle endpoint (the EIC Afterburner sets
+         beam.endpoint = V_PV; verified 100% present with 0.00 mm spread across
+         both clean and +background 26.07.1 files; background beam entries have
+         status >= 2000),
+      2. generatorStatus == 21 hard-parton endpoint (or vertex when endpoint
+         columns are absent; note gen21.vertex can sit at an upstream QED ISR
+         vertex in ~0.01-0.1% of DIS events, whereas gen21.endpoint is at V_PV),
+      3. event median of generatorStatus == 1 vertices (single-particle gun or
+         synthetic test frames without beam/hard-scatter records).
+    """
+    cols = ["file_id", "event", "idx", "vtx_dr_mm", "vtx_dz_mm"]
+    sub = df[df["generator_status"].isin((1, 4, 21))]
+    p1 = sub[sub["generator_status"] == 1].copy()
+    if p1.empty:
+        return pd.DataFrame({
+            "file_id": pd.Series(dtype="int64"),
+            "event": pd.Series(dtype="int64"),
+            "idx": pd.Series(dtype="int64"),
+            "vtx_dr_mm": pd.Series(dtype="float64"),
+            "vtx_dz_mm": pd.Series(dtype="float64"),
+        })
+    has_end = all(c in sub.columns for c in ("ex", "ey", "ez"))
+    pv: pd.DataFrame | None = None
+    if has_end:
+        s4 = sub[sub["generator_status"] == 4]
+        if not s4.empty:
+            pv = (
+                s4.drop_duplicates(subset=["file_id", "event"], keep="first")
+                .set_index(["file_id", "event"])[["ex", "ey", "ez"]]
+                .rename(columns={"ex": "vx", "ey": "vy", "ez": "vz"})
+            )
+    s21 = sub[sub["generator_status"] == 21]
+    if not s21.empty:
+        if has_end:
+            pv21 = (
+                s21.drop_duplicates(subset=["file_id", "event"], keep="first")
+                .set_index(["file_id", "event"])[["ex", "ey", "ez"]]
+                .rename(columns={"ex": "vx", "ey": "vy", "ez": "vz"})
+            )
+        else:
+            pv21 = (
+                s21.drop_duplicates(subset=["file_id", "event"], keep="first")
+                .set_index(["file_id", "event"])[["vx", "vy", "vz"]]
+            )
+        pv = pv21 if pv is None else pv.combine_first(pv21)
+    ev_keys = p1[["file_id", "event"]].drop_duplicates().set_index(["file_id", "event"]).index
+    if pv is None or (~ev_keys.isin(pv.index)).any():
+        pv_fb = p1.groupby(["file_id", "event"], sort=False)[["vx", "vy", "vz"]].median()
+        pv = pv_fb if pv is None else pv.combine_first(pv_fb)
+    pv = pv.rename(columns={"vx": "_pvx", "vy": "_pvy", "vz": "_pvz"}).reset_index()
+    p1 = p1.merge(pv, on=["file_id", "event"], how="left")
+    p1["vtx_dr_mm"] = np.hypot(p1["vx"] - p1["_pvx"], p1["vy"] - p1["_pvy"]).astype("float64")
+    p1["vtx_dz_mm"] = np.abs(p1["vz"] - p1["_pvz"]).astype("float64")
+    return p1[cols].reset_index(drop=True)
+
+
+def _vtx_cache_path(cache_dir: str, path: str) -> str:
+    spec = repr(sorted(_MCPARTICLES_VERTEX_COLUMNS.items()))
+    key = hashlib.sha256(
+        f"truth_vtx_offsets.v2\x00{_PV_RECIPE}\x00{spec}\x00{path}".encode()
+    ).hexdigest()
+    return os.path.join(cache_dir, key + ".pkl")
+
+
+def read_truth_vertex_offsets(
+    file_paths: list[str],
+    *,
+    max_failures: int = 0,
+    shared_failures: dict | None = None,
+) -> pd.DataFrame:
+    """Read per-file truth vertex offsets (vtx_dr_mm, vtx_dz_mm) relative to
+    the event primary vertex for generatorStatus == 1 particles.
+
+    Uses its own compact per-file cache (only generatorStatus == 1 rows are
+    stashed, ~15 rows/event instead of millions of background MCParticles per
+    file) so the full 800-file 26.07.1 pair takes ~200 MB rather than ~80 GB
+    of cache disk. Shares the caller's ``shared_failures`` skip set and budget
+    with all other reads in a metric run.
+    """
+    cache_dir = io._CACHE_DIR
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+    if shared_failures is not None:
+        skipped: list[str] = shared_failures.setdefault("skipped", [])
+    else:
+        skipped = []
+    frames: list[pd.DataFrame] = []
+    for file_id, path in enumerate(file_paths):
+        if path in skipped:
+            continue
+        cpath = _vtx_cache_path(cache_dir, path) if cache_dir else None
+        if cpath and os.path.exists(cpath):
+            try:
+                df = pd.read_pickle(cpath)
+                df["file_id"] = file_id
+                frames.append(df)
+                continue
+            except Exception as exc:  # noqa: BLE001
+                print(
+                    f"[truth] WARNING: ignoring unusable vertex cache {cpath}: {exc}",
+                    file=sys.stderr,
+                )
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                tree = io.open_tree(path)
+                try:
+                    raw = io.read_flat(tree, _MCPARTICLES_VERTEX_COLUMNS, file_id=0)
+                finally:
+                    try:
+                        tree.file.close()
+                    except Exception:  # noqa: BLE001
+                        pass
+                df = _vertex_offsets_from_df(raw)
+                if cpath:
+                    try:
+                        io._stash_pickle(df, cpath)
+                    except Exception as exc:  # noqa: BLE001
+                        print(
+                            f"[truth] WARNING: could not stash vertex cache {cpath}: {exc}",
+                            file=sys.stderr,
+                        )
+                df["file_id"] = file_id
+                frames.append(df)
+                last_exc = None
+                break
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                if attempt == 0:
+                    time.sleep(1)
+        if last_exc is not None:
+            skipped.append(path)
+            print(
+                f"[truth] WARNING: skipping file vertex read ({len(skipped)} failed, "
+                f"max allowed = {max_failures}): {path}\n  {last_exc}",
+                file=sys.stderr,
+            )
+            if len(skipped) > max_failures:
+                raise RuntimeError(
+                    f"trkperf.truth.read_truth_vertex_offsets: {len(skipped)} files failed "
+                    f"(max allowed={max_failures}). First failure:"
+                ) from last_exc
+    if not frames:
+        return pd.DataFrame({
+            "file_id": pd.Series(dtype="int64"),
+            "event": pd.Series(dtype="int64"),
+            "idx": pd.Series(dtype="int64"),
+            "vtx_dr_mm": pd.Series(dtype="float64"),
+            "vtx_dz_mm": pd.Series(dtype="float64"),
+        })
+    return pd.concat(frames, ignore_index=True)
+
+
+def filter_prompt_primary(
+    truth_df: pd.DataFrame,
+    vtx_df: pd.DataFrame,
+    *,
+    max_dr_mm: float | None = config.PROMPT_PRIMARY_MAX_DR_MM,
+    max_dz_mm: float | None = config.PROMPT_PRIMARY_MAX_DZ_MM,
+) -> pd.DataFrame:
+    """Restrict a truth-particle table to prompt primaries within
+    ``(max_dr_mm, max_dz_mm)`` of the event's primary vertex.
+
+    A None threshold disables that axis (at least one must be finite to cut).
+    Particles absent from ``vtx_df`` (e.g. generatorStatus != 1) are dropped.
+    """
+    merged = truth_df.merge(
+        vtx_df[["file_id", "event", "idx", "vtx_dr_mm", "vtx_dz_mm"]],
+        on=["file_id", "event", "idx"],
+        how="left",
+    )
+    ok = merged["vtx_dr_mm"].notna() & merged["vtx_dz_mm"].notna()
+    if max_dr_mm is not None:
+        ok = ok & (merged["vtx_dr_mm"] <= float(max_dr_mm))
+    if max_dz_mm is not None:
+        ok = ok & (merged["vtx_dz_mm"] <= float(max_dz_mm))
+    return merged.loc[ok].drop(columns=["vtx_dr_mm", "vtx_dz_mm"]).reset_index(drop=True)

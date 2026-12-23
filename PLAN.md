@@ -697,3 +697,16 @@ there (measured 0.000-0.034, nonzero only |eta|<0.5). Per-collection
 floor evaluated (kills ~99 % of good tracks; 3 silicon collections max
 centrally) and declined; cellID layer dedup stays out of scope. No code
 or numbers changed (canonical remains c9364573).
+(g) 2026-12-21 prompt-primary variant (`--prompt-primary`, default
+dr <= 1.0 mm, |dz| <= 1.0 mm from the event collision PV = genStatus==4
+beam endpoint -> genStatus==21 endpoint -> genStatus==1 median; removes
+~7.3 % displaced weak-decay daughters while keeping sub-mm charm decays):
+added alongside the canonical outputs in `output/prompt_primary/` and
+`output/plot_tracking_prompt_primary/` without modifying `output/`.
+In `fake-rate`, genuine matches (w > 0.5) to non-prompt truth particles
+(GEANT4 secondaries, displaced weak decays, overlaid beam-bkg particles)
+are excluded from BOTH numerator and denominator (`n_non_prompt_tracks_excluded`),
+keeping `is_fake` strictly defined as pattern-recognition ghosts (w <= 0.5);
+`io.drop_skipped_files` aligns all tables across skipped files; figure titles
+carry `[prompt primary]`; `manual_QA.py` and `check_qa_parity.py` mirror
+`--prompt-primary` for integer-exact parity.

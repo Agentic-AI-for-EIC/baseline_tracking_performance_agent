@@ -47,8 +47,12 @@ reconstruction — therefore background-independent. For the canonical same-camp
 (26.07.1) reproduction pair it is the built-in check that the clean and
 +background sides share an identical detector/reconstruction configuration: a
 material clean-vs-bkg acceptance difference flags a processing mismatch, not a
-background effect. (For the retired mixed-campaign 26.02.0-vs-26.07.1 pair the
-same test instead flagged campaign/software/geometry drift.)
+background effect. (for the retired mixed-campaign 26.02.0-vs-26.07.1 pair the
+same test instead flagged campaign/software/geometry drift.) Optional
+`--prompt-primary` (`--max-vtx-dr`, `--max-vtx-dz`, default 1.0 mm) restricts
+`generatorStatus == 1` truth particles to within `(dr, |dz|)` of the event
+collision PV (`generatorStatus == 4` beam endpoint), dropping displaced
+weak-decay daughters (~7.3%).
 
 ## Procedure
 Follow `trkperf-grid-workflow` for discovery/escalation/compare. The commands:
